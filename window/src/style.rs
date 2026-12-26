@@ -1,0 +1,52 @@
+//! What a style can change of a text, and the colors that all of them share.
+use rune::Color;
+
+#[derive(Clone, Copy)]
+pub struct Colors {
+    pub back: Color,
+    pub text: Color,
+    pub quiet: Color,
+    pub accent: Color,
+    pub fill: Color,
+    pub line: Color,
+}
+
+impl Colors {
+    pub fn new(is_dark: bool) -> Self {
+        let [back, text, quiet, accent, fill, line] = if is_dark { [0x0012_1212, 0x00ee_eeee, 0x008c_8c8c, 0x007a_a7ff, 0x0026_2626, 0x003a_3a3a] } else { [0x00ff_ffff, 0x0011_1111, 0x008a_8a8a, 0x0025_63eb, 0x00f2_f2f2, 0x00dc_dcdc] }.map(Color::srgb);
+        Self { back, text, quiet, accent, fill, line }
+    }
+}
+
+/// What is drawn in the place of letters that hide.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Sign {
+    Bullet,
+    Box,
+    Ticked,
+}
+
+#[derive(Clone)]
+pub struct Style {
+    /// How many times the size of the text.
+    pub size: f32,
+    pub weight: f32,
+    pub is_italic: bool,
+    pub is_mono: bool,
+    pub is_struck: bool,
+    pub color: Option<Color>,
+    pub fill: Option<Color>,
+    pub sign: Option<Sign>,
+    /// Only for a whole line: a bar at its left, or a line across it while its text hides.
+    pub has_bar: bool,
+    pub is_rule: bool,
+}
+
+impl Default for Style {
+    fn default() -> Self {
+        Self { size: 1.0, weight: 400.0, is_italic: false, is_mono: false, is_struck: false, color: None, fill: None, sign: None, has_bar: false, is_rule: false }
+    }
+}
+
+/// How a plugin says what a name changes. The names of a part come one after another.
+pub type Styler = fn(&str, &Colors, &mut Style);

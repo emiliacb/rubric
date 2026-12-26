@@ -1,19 +1,26 @@
 //! The field where a note is written. Rune draws and gives the keys, and the core has the text.
 use rune::text::TextHighlight;
-use rune::{Color, Cx, Drag, El, GrowthSpec, Ime, InlineAlign, InlineBox, Key, KeyEvent, Phase, ScrollSpec, TextStyle, Tx};
+use rune::{Cx, Drag, El, GrowthSpec, Ime, InlineAlign, InlineBox, Key, KeyEvent, Phase, ScrollSpec, Span, TextDecoration, TextStyle, Tx};
 
-use crate::note::{Note, Unit};
+use crate::note::{Look, Note, Unit, styles};
+use crate::style::{Colors, Sign, Style, Styler};
 
 const SIZE: f32 = 18.0;
-const HEIGHT: f32 = 27.0;
+/// How many times the size of its text a line is high.
+const HEIGHT: f32 = 1.5;
 
 pub struct Field {
     pub note: Note,
     /// The name of its element.
     key: &'static str,
+    /// The names of the styles that the core gives, and what draws each one.
+    styles: Vec<String>,
+    styler: Styler,
     /// What is being composed, which is not yet in the text.
     composed: String,
     is_focused: bool,
+    /// The selection whose marks were seen when the mouse was pressed. They stay until it is left, so that what is under it does not move.
+    held: Option<Option<(usize, usize)>>,
     /// Where the cursor was drawn, in the window.
     cursor: [f32; 4],
     /// The side where the up and down keys go, while no other key is pressed.
@@ -27,8 +34,31 @@ pub trait HasField: 'static {
 }
 
 impl Field {
-    pub fn new(key: &'static str, text: &str) -> Self {
-        Self { note: Note::new(text), key, composed: String::new(), is_focused: false, cursor: [0.0; 4], column: None }
+    pub fn new(key: &'static str, text: &str, styler: Styler) -> Self {
+        Self { note: Note::new(text), key, styles: styles(), styler, composed: String::new(), is_focused: false, held: None, cursor: [0.0; 4], column: None }
+    }
+
+    /// The text of a line as it is seen, without the marks that hide.
+    pub fn seen(&self, line: usize) -> String {
+        self.pieces(line, self.note.look(line, self.near()), self.note.place_of(self.note.head)).iter().filter(|piece| !piece.hides).map(|piece| piece.text).collect()
+    }
+
+    fn near(&self) -> Option<(usize, usize)> {
+        self.held.unwrap_or(self.is_focused.then_some((self.note.anchor, self.note.head)))
+    }
+
+    fn style_of(&self, look: &Look, colors: &Colors) -> Style {
+        let mut style = Style::default();
+        self.change(look.style, colors, &mut style);
+        style
+    }
+
+    fn change(&self, bits: u32, colors: &Colors, style: &mut Style) {
+        for (i, name) in self.styles.iter().enumerate() {
+            if bits & 1 << i != 0 {
+                (self.styler)(name, colors, style);
+            }
+        }
     }
 
     /// The app calls it in `App::on_ime`.
@@ -69,11 +99,70 @@ impl Field {
         self.note.text()[self.note.selected()].to_string()
     }
 
+    /// The byte of the note where a letter that is seen is.
     fn byte_of(&self, id: &str, at: usize) -> Option<usize> {
         let id = id.parse::<u64>().ok()?;
         let line = self.note.lines.iter().position(|line| line.id == id)?;
-        Some(self.note.byte_of(line, at.min(self.note.lines[line].text.len())))
+        let mut left = at;
+        let mut byte = 0;
+        for piece in &self.pieces(line, self.note.look(line, self.near()), self.note.place_of(self.note.head)) {
+            if left == 0 && self.sign_of(piece).is_some() {
+                return Some(self.note.byte_of(line, piece.from));
+            }
+            if !piece.is_drawn {
+                continue;
+            }
+            byte = piece.from + left.min(piece.size);
+            if left <= piece.text.len() {
+                break;
+            }
+            left -= piece.text.len();
+        }
+        Some(self.note.byte_of(line, byte))
     }
+
+    /// What is drawn in the place of a part that hides.
+    fn sign_of(&self, piece: &Piece) -> Option<Sign> {
+        let mut style = Style::default();
+        self.change(piece.style, &Colors::new(false), &mut style);
+        style.sign.filter(|_| piece.hides)
+    }
+
+    /// What a line is made of, with what is composed in its place.
+    fn pieces(&self, line: usize, look: Look, (cursor, at): (usize, usize)) -> Vec<Piece<'_>> {
+        let text = &self.note.lines[line].text;
+        let parts = look.parts;
+        let is_blank = !parts.is_empty() && parts.iter().all(|part| part.hides);
+        let mut pieces: Vec<Piece> = parts.into_iter().map(|part| Piece { text: &text[part.text.clone()], from: part.text.start, size: part.text.len(), style: part.style, hides: part.hides, is_drawn: !part.hides || is_blank }).collect();
+        if self.composed.is_empty() || cursor != line {
+            return pieces;
+        }
+        let index = pieces.iter().position(|piece| piece.is_drawn && at <= piece.from + piece.size).unwrap_or(pieces.len());
+        let composed = Piece { text: &self.composed, from: at, size: 0, style: pieces.get(index).map_or(0, |piece| piece.style), hides: false, is_drawn: true };
+        if index == pieces.len() {
+            pieces.push(composed);
+            return pieces;
+        }
+        let cut = at - pieces[index].from;
+        let after = Piece { text: &pieces[index].text[cut..], from: at, size: pieces[index].size - cut, ..pieces[index] };
+        pieces[index].text = &pieces[index].text[..cut];
+        pieces[index].size = cut;
+        pieces.splice(index + 1..=index, [composed, after]);
+        pieces
+    }
+}
+
+/// A part of a line that has one style.
+#[derive(Clone, Copy)]
+struct Piece<'a> {
+    text: &'a str,
+    /// Where it starts in its line, and its bytes there. What is composed has none.
+    from: usize,
+    size: usize,
+    style: u32,
+    hides: bool,
+    /// A line where everything hides is drawn without color, so it keeps its height and a place for the mouse.
+    is_drawn: bool,
 }
 
 fn pressed<S: HasField>(state: &mut S, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -128,7 +217,7 @@ fn pressed<S: HasField>(state: &mut S, event: &KeyEvent, tx: &mut Tx) -> bool {
 fn go_to_line<S: HasField>(field: &mut Field, down: bool, extend: bool, tx: &mut Tx) {
     let [left, top, _, height] = field.cursor;
     let x = field.column.unwrap_or(left);
-    let y = if down { top + height + HEIGHT / 2.0 } else { top - HEIGHT / 2.0 };
+    let y = if down { top + height + SIZE / 2.0 } else { top - SIZE / 2.0 };
     tx.text_at_in(field.key, x, y, true, move |state: &mut S, hit, tx| {
         let field = state.field_mut();
         let found = hit.and_then(|hit| field.byte_of(hit.key()?, hit.offset()));
@@ -146,13 +235,15 @@ fn go_to_line<S: HasField>(field: &mut Field, down: bool, extend: bool, tx: &mut
 }
 
 fn dragged<S: HasField>(state: &mut S, drag: &mut Drag, tx: &mut Tx) {
+    let field = state.field_mut();
     if drag.phase == Phase::Up {
+        field.held = None;
         return;
     }
-    let field = state.field_mut();
     let (is_down, clicks) = (drag.phase == Phase::Down, drag.clicks);
     let extend = !is_down || drag.press_mods.shift;
     if is_down {
+        field.held = Some(field.near());
         tx.focus(field.key, false);
     } else if clicks > 1 {
         return;
@@ -160,7 +251,9 @@ fn dragged<S: HasField>(state: &mut S, drag: &mut Drag, tx: &mut Tx) {
     let [x, y] = drag.window_point();
     tx.text_at_in(field.key, x, y, true, move |state: &mut S, hit, tx| {
         let field = state.field_mut();
-        let Some(head) = hit.and_then(|hit| field.byte_of(hit.key()?, hit.offset())) else { return };
+        // The first press can show marks, which move the word that the second one is for.
+        let hit = if clicks > 1 { Some(field.note.head) } else { hit.and_then(|hit| field.byte_of(hit.key()?, hit.offset())) };
+        let Some(head) = hit else { return };
         field.note.select(if extend { field.note.anchor } else { head }, head);
         if is_down && clicks > 1 {
             let unit = if clicks == 2 { Unit::Word } else { Unit::Line };
@@ -171,49 +264,133 @@ fn dragged<S: HasField>(state: &mut S, drag: &mut Drag, tx: &mut Tx) {
     });
 }
 
-fn line<S: HasField>(field: &Field, index: usize, ink: Color, accent: Color) -> El {
+/// The line and the byte in it of the cursor, and of the two ends of what is selected.
+struct Places {
+    cursor: (usize, usize),
+    from: (usize, usize),
+    to: (usize, usize),
+}
+
+fn line<S: HasField>(field: &Field, index: usize, places: &Places, colors: &Colors) -> El {
     let note = &field.note;
-    let start = note.byte_of(index, 0);
-    let mut text = note.lines[index].text.clone();
-    let end = start + text.len();
-    let selected = note.selected();
-    let has_cursor = (start..=end).contains(&note.head);
-    let at = note.head.saturating_sub(start);
-    let mut highlights = Vec::new();
-    if has_cursor && !field.composed.is_empty() {
-        text.insert_str(at, &field.composed);
-        highlights.push(TextHighlight::new(at..at + field.composed.len(), accent.alpha(0.15)).radius(0.0));
-    } else if selected.start < end && selected.end > start {
-        highlights.push(TextHighlight::new(selected.start.max(start) - start..selected.end.min(end) - start, accent.alpha(0.3)).radius(0.0));
+    let look = note.look(index, field.near());
+    let whole = field.style_of(&look, colors);
+    let size = SIZE * whole.size;
+    let height = (size * HEIGHT).round();
+    let ink = whole.color.unwrap_or(colors.text);
+    let (cursor_line, cursor_at) = places.cursor;
+    let low = if places.from.0 < index { 0 } else if places.from.0 == index { places.from.1 } else { usize::MAX };
+    let high = if places.to.0 > index { usize::MAX } else if places.to.0 == index { places.to.1 } else { 0 };
+    let pieces = field.pieces(index, look, places.cursor);
+    let is_blank = !pieces.is_empty() && pieces.iter().all(|piece| piece.hides);
+
+    let mut text = String::new();
+    let (mut spans, mut struck, mut highlights, mut signs) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut cursor = 0;
+    for piece in &pieces {
+        let mut style = Style { size: 1.0, ..whole.clone() };
+        field.change(piece.style, colors, &mut style);
+        let from = text.len();
+        if let Some(sign) = field.sign_of(piece) {
+            signs.push((from, sign));
+        }
+        if !piece.is_drawn {
+            continue;
+        }
+        text.push_str(piece.text);
+        let range = from..text.len();
+        let is_composed = piece.size == 0 && !piece.text.is_empty();
+        if piece.from <= cursor_at && cursor_at <= piece.from + piece.size && (cursor == 0 || is_composed) {
+            cursor = if is_composed { text.len() } else { from + cursor_at - piece.from };
+        }
+        if range.is_empty() {
+            continue;
+        }
+        let mut span = Span::new(from, text.len()).weight(style.weight).size(size * style.size).color(if piece.hides { ink.alpha(0.0) } else { style.color.unwrap_or(ink) });
+        if style.is_italic {
+            span = span.italic();
+        }
+        if style.is_mono {
+            span = span.mono();
+        }
+        if let (Some(fill), None, false) = (style.fill, whole.fill, piece.hides) {
+            span = span.bg(fill, 0.0);
+        }
+        spans.push(span);
+        if style.is_struck && !piece.hides {
+            struck.push(TextDecoration::strikethrough(range.clone()));
+        }
+        if is_composed {
+            highlights.push(TextHighlight::new(range, colors.accent.alpha(0.15)).radius(0.0));
+            continue;
+        }
+        let (low, high) = (low.max(piece.from), high.min(piece.from + piece.size));
+        if low < high {
+            highlights.push(TextHighlight::new(from + low - piece.from..from + high - piece.from, colors.accent.alpha(0.3)).radius(0.0));
+        }
     }
-    let cursor = at + field.composed.len();
-    let shows_cursor = has_cursor && field.is_focused;
+
+    let shows_cursor = cursor_line == index && field.is_focused;
     if shows_cursor {
-        highlights.push(TextHighlight::caret(cursor, accent));
+        highlights.push(TextHighlight::caret(cursor, colors.accent));
     }
-    let line = rune::text(text).key(note.lines[index].id.to_string()).font(TextStyle::new(SIZE, 400.0).lh(HEIGHT)).color(ink).wrap_anywhere().w_full().text_highlights(highlights);
-    if !shows_cursor {
-        return line;
+    let font = TextStyle::new(size, whole.weight).lh(height);
+    let mut line = rune::text(text).key(note.lines[index].id.to_string()).font(font).color(ink).wrap_anywhere().w_full().spans(spans).text_decorations(struck).text_highlights(highlights);
+    for (at, sign) in signs {
+        let (width, drawn) = draw_sign(sign, colors);
+        line = line.inline(at, InlineBox::new(width, SIZE).align(InlineAlign::TextCenter), drawn);
     }
-    let place = rune::el().key("cursor").size(0.0, HEIGHT).ime_cursor().on_layout(|state: &mut S, rect| state.field_mut().cursor = rect);
-    line.inline(cursor, InlineBox::new(0.0, HEIGHT).align(InlineAlign::TextCenter), place)
+    if shows_cursor {
+        // It is as high as its line, so that this is seen whole. In small letters that would make the line higher.
+        let tall = if size < SIZE { height - 2.0 } else { height };
+        let place = rune::el().key("cursor").size(0.0, tall).ime_cursor().on_layout(|state: &mut S, rect| state.field_mut().cursor = rect);
+        line = line.inline(cursor, InlineBox::new(0.0, tall).align(InlineAlign::TextCenter), place);
+    }
+    if let Some(fill) = whole.fill {
+        // Lines that follow each other are one block, with round corners at its ends.
+        let is_alone = |other: Option<usize>| other.filter(|&other| other < note.lines.len()).is_none_or(|other| field.style_of(&note.look(other, None), colors).fill.is_none());
+        let (top, bottom) = (if is_alone(index.checked_sub(1)) { 6.0 } else { 0.0 }, if is_alone(Some(index + 1)) { 6.0 } else { 0.0 });
+        line = line.fill(fill).corners([top, top, bottom, bottom]).px(SIZE * 0.8);
+    }
+    if whole.has_bar {
+        line = line.border_sides([0.0, 0.0, 0.0, 3.0], colors.line).px(SIZE * 0.8 + 3.0);
+    }
+    if whole.is_rule && is_blank {
+        let across = rune::el().h(1.0).fill(colors.line).pin(Some(0.0), Some(height / 2.0), Some(0.0), None);
+        return rune::col().w_full().child(line).child(across);
+    }
+    line
+}
+
+/// How wide a sign is, and what it draws.
+fn draw_sign(sign: Sign, colors: &Colors) -> (f32, El) {
+    let (width, side) = if sign == Sign::Bullet { (SIZE * 0.7, SIZE * 0.3) } else { (SIZE * 1.25, SIZE * 0.9) };
+    let shape = rune::el().size(side, side).pin(Some((width - side) / 2.0), Some((SIZE - side) / 2.0), None, None);
+    let shape = match sign {
+        Sign::Bullet => shape.fill(colors.quiet).radius(side / 2.0),
+        Sign::Box => shape.border(1.5, colors.quiet).radius(4.0),
+        Sign::Ticked => shape.fill(colors.accent).radius(4.0).child(rune::text("✓").font(TextStyle::new(SIZE * 0.7, 700.0).lh(side)).color(colors.back).align(rune::Align::Center).w_full()),
+    };
+    (width, rune::el().child(shape))
 }
 
 /// The field fills the place that it is in, and it scrolls.
 pub fn view<S: HasField>(state: &S, cx: &mut Cx<S>) -> El {
-    let ink = if cx.system_dark() { Color::srgb(0x00ee_eeee) } else { Color::srgb(0x0011_1111) };
-    let accent = Color::srgb(0x003b_82f6);
+    let colors = Colors::new(cx.system_dark());
+    let note = &state.field().note;
+    let places = Places { cursor: note.place_of(note.head), from: note.place_of(note.selected().start), to: note.place_of(note.selected().end) };
     let rows = rune::col().key("lines").w_full().growth(GrowthSpec::default()).virtual_rows(
-        state.field().note.lines.len(),
-        HEIGHT,
+        note.lines.len(),
+        SIZE * HEIGHT,
         |state: &S, index| state.field().note.lines[index].id.to_string().into(),
-        move |state: &S, index| line::<S>(state.field(), index, ink, accent),
+        move |state: &S, index| line::<S>(state.field(), index, &places, &colors),
     );
     rune::col()
         .key(state.field().key)
         .w_full()
         .h_full()
         .padding(20.0)
+        .fill(colors.back)
         .scroll(ScrollSpec::default())
         .focusable(true)
         .on_focus_change(|state: &mut S, is_focused, _| {

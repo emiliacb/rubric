@@ -1,5 +1,6 @@
 //! The note in a window without a screen: the same keys as in the page, and what is drawn.
 use rubric_window::field::{Field, HasField, view};
+use rubric_window::markdown;
 use rune::rune_json::{Value, parse_owned};
 use rune::tooling::{HeadlessStepper, HeadlessStepperConfig};
 use rune::{App, AppSpec, Ime, Key, KeyEvent, Mods, Tx};
@@ -23,9 +24,13 @@ struct Person {
 
 impl Person {
     fn new(text: &str) -> Self {
-        let app = App::new(AppSpec::new("test", (800.0, 600.0), || Ui { field: Field::new("note", "") }, view)).on_ime(|ui: &mut Ui, event: &Ime, tx: &mut Tx| ui.field.ime(event, tx));
-        let mut window = HeadlessStepper::new(app, HeadlessStepperConfig { size: Some((800.0, 600.0)), scale: 2.0, ..Default::default() }).unwrap();
-        window.state_mut().field = Field::new("note", text);
+        Self::with(text, false)
+    }
+
+    fn with(text: &str, dark: bool) -> Self {
+        let app = App::new(AppSpec::new("test", (800.0, 600.0), || Ui { field: Field::new("note", "", markdown::style) }, view)).on_ime(|ui: &mut Ui, event: &Ime, tx: &mut Tx| ui.field.ime(event, tx));
+        let mut window = HeadlessStepper::new(app, HeadlessStepperConfig { size: Some((800.0, 600.0)), scale: 2.0, dark, ..Default::default() }).unwrap();
+        window.state_mut().field = Field::new("note", text, markdown::style);
         window.step_frame().unwrap();
         window.update(|_, tx| tx.focus("note", false));
         window.step_frames(2).unwrap();
@@ -60,6 +65,10 @@ impl Person {
             letter => Key::Command(letter.chars().next().unwrap()),
         };
         self.press(key, mods);
+        if name == "cmd+v" {
+            // What is copied arrives a frame later.
+            self.window.step_frame().unwrap();
+        }
     }
 
     fn write(&mut self, text: &str) {
@@ -94,6 +103,18 @@ impl Person {
         std::fs::write(folder.join(name), png).unwrap();
     }
 
+    /// The text of each line without what hides.
+    fn seen(&mut self) -> String {
+        let field = &self.window.state_mut().field;
+        (0..field.note.lines.len()).map(|line| field.seen(line)).collect::<Vec<_>>().join("\n")
+    }
+
+    /// Where the element of a line starts.
+    fn top_of(&mut self, line: usize) -> f32 {
+        let id = self.window.state_mut().field.note.lines[line].id;
+        self.window.runtime_mut().find(&id.to_string()).unwrap().1
+    }
+
     fn note(&mut self) -> (String, usize, usize) {
         let note = &self.window.state_mut().field.note;
         (note.text(), note.anchor, note.head)
@@ -117,6 +138,9 @@ fn the_keys_do_the_same_as_in_the_page() {
         }
         let at: Vec<usize> = case.get("at").and_then(Value::as_array).unwrap().iter().map(|at| at.as_u64().unwrap() as usize).collect();
         assert_eq!(person.note(), (case.get("text").and_then(Value::as_str).unwrap().into(), at[0], at[1]), "{name}");
+        if let Some(seen) = case.get("seen").and_then(Value::as_str) {
+            assert_eq!(person.seen(), seen, "{name}");
+        }
     }
 }
 
@@ -206,4 +230,54 @@ fn a_note_of_a_megabyte_is_written_in() {
     let (_, y) = person.window.runtime_mut().find("cursor").unwrap();
     assert!(y > 13.0 && y < 587.0, "the line of the cursor is cut: {y}");
     person.picture("window-megabyte.png");
+}
+
+#[test]
+fn the_other_lines_do_not_move_when_marks_show() {
+    for line in ["# a", "## a", "### a", "#### a", "##### a", "###### a #", "a **b** _c_ ~~d~~ `e` [f](g) [[h]] \\*", "> a", ">", "- a", "- [ ] a", "- [x] **a**", "1. a", "---", "```", "# `a` *b*", "<https://a.b>"] {
+        let mut person = Person::new(&format!("x\n{line}\nend"));
+        let top = person.top_of(2);
+        person.key("down");
+        person.key("cmd+left");
+        for at in 0..=line.len() {
+            assert_eq!(person.note().2, at + 2, "{line}");
+            assert_eq!(person.top_of(2), top, "{line} at {at}");
+            person.key("right");
+        }
+    }
+}
+
+#[test]
+fn marks_wait_for_the_mouse_to_be_left() {
+    let mut person = Person::new("x\none **two** three\n- [ ] four");
+    let hidden = "x\none two three\n four";
+    assert_eq!(person.seen(), hidden);
+    let runtime = person.window.runtime_mut();
+    runtime.pointer_down(75.0, 60.0);
+    runtime.pointer_move(76.0, 60.0);
+    person.window.step_frame().unwrap();
+    let (_, _, head) = person.note();
+    assert!((8..=11).contains(&head), "{head}");
+    assert_eq!(person.seen(), hidden);
+    person.window.runtime_mut().pointer_up(76.0, 60.0);
+    person.window.step_frame().unwrap();
+    assert_eq!(person.note().2, head);
+    assert_eq!(person.seen(), "x\none **two** three\n four");
+    person.press_at(30.0, 33.0, 1);
+    person.press_at(75.0, 60.0, 2);
+    let (text, anchor, head) = person.note();
+    assert_eq!(&text[anchor.min(head)..anchor.max(head)], "two");
+}
+
+#[test]
+fn markdown_is_seen_light_and_dark() {
+    for (dark, name) in [(false, "light"), (true, "dark")] {
+        let mut person = Person::with(include_str!("sample.md"), dark);
+        for key in ["down", "right", "right", "right", "right", "right", "right"] {
+            person.key(key);
+        }
+        person.picture(&format!("window-{name}-cursor.png"));
+        person.window.update(|_, tx| tx.blur());
+        person.picture(&format!("window-{name}.png"));
+    }
 }

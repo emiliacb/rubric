@@ -27,6 +27,7 @@
   {"name":"what is composed and left inside the marks","do":[{"type":"*b* c"},{"key":"left"},{"key":"left"},{"key":"left"},{"compose":["´",""]},{"type":"x"}],"text":"*bx* c","at":[3,3],"seen":"*bx* c"},
   {"name":"a selection over marks takes them","do":[{"type":"a **b** c"},{"key":"left"},{"key":"alt+shift+left"},{"key":"shift+left"},{"key":"shift+left"},{"type":"x"}],"text":"a xc","at":[3,3],"seen":"a xc"},
   {"name":"marks are seen while the selection is over them","do":[{"type":"*a* b *c* d"},{"key":"shift+left"},{"key":"shift+left"}],"text":"*a* b *c* d","at":[11,9],"seen":"a b *c* d"},
+  {"name":"what is copied has the marks","do":[{"type":"*a* b"},{"key":"cmd+a"},{"key":"cmd+c"},{"key":"right"},{"key":"cmd+v"}],"text":"*a* b*a* b","at":[10,10],"seen":"a ba b"},
   {"name":"a mark that is erased shows the other one","do":[{"type":"**a** b"},{"key":"left"},{"key":"left"},{"key":"backspace"},{"key":"right"},{"key":"right"}],"text":"**a* b","at":[6,6],"seen":"*a b"},
   {"name":"undo brings the marks back","do":[{"type":"*a* b"},{"key":"cmd+a"},{"key":"backspace"},{"key":"cmd+z"},{"key":"right"}],"text":"*a* b","at":[5,5],"seen":"a b"},
   {"name":"headings and quotes have their marks while the cursor is in the line","do":[{"type":"# a\n> b\n> c"},{"key":"up"}],"text":"# a\n> b\n> c","at":[7,7],"seen":"a\n> b\nc"},
