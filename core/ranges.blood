@@ -24,7 +24,8 @@ pub struct Enter { pub from: u64, pub text: std.bytes.Bytes }
 /// What a plugin gives. Each line gets the number that the one before left, and the first one gets 0.
 @derive(Copy) pub struct Finder {
     pub next: fn([u8], u32) -> u32
-    pub find: fn(str, u32) -> Found
+    /// It gets the text of the next line too, or "" in the last one.
+    pub find: fn(str, u32, str) -> Found
     /// Whether a line goes with the one before, so that what hides in them is seen together.
     pub joins: fn([u8], u32) -> bool
     /// What Enter does with the cursor in a byte of a line.
@@ -125,7 +126,7 @@ pub fn Note.look_into(n: Note, first: u64, count: u64, from: u64, to: u64, finde
         if i >= first + count { break }
         let line = n.lines[i]
         let styles: Vec<u32> = Vec.filled(line.size, 0)
-        let found = find(text_of(n, line, start), line.state)
+        let found = find(text_of(n, i, start), line.state, text_of(n, i + 1, start + line.size + 1))
         for range in found.ranges {
             let is_near = low <= high && low <= start + range.near_to && high >= start + range.near_from
             let style = if range.hides && !is_near { range.style | HIDDEN } else { range.style }
@@ -136,9 +137,9 @@ pub fn Note.look_into(n: Note, first: u64, count: u64, from: u64, to: u64, finde
     }
 }
 
-/// It is empty for a line that is too long.
-priv fn text_of(n: Note, line: Line, start: u64) -> str {
-    if line.size > LONG { "" } else { n.text.to_str_range(start, start + line.size) ?? "" }
+/// It is empty for a line that is too long, and after the last one.
+priv fn text_of(n: Note, line: u64, start: u64) -> str {
+    if line >= n.lines.len() || n.lines[line].size > LONG { "" } else { n.text.to_str_range(start, start + n.lines[line].size) ?? "" }
 }
 
 /// The link that a place touches, in bytes of the text.
@@ -146,7 +147,7 @@ pub fn Note.link_at(n: Note, at: u64, finder: Finder) -> Option<Link> {
     let p = line_at(n, at)
     let line = n.lines[p.line]
     let find = finder.find
-    for link in find(text_of(n, line, p.start), line.state).links {
+    for link in find(text_of(n, p.line, p.start), line.state, text_of(n, p.line + 1, p.start + line.size + 1)).links {
         if p.start + link.from <= at && at <= p.start + link.to {
             return .Some(Link { from: p.start + link.from, to: p.start + link.to, target_from: p.start + link.target_from, target_to: p.start + link.target_to })
         }

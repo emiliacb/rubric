@@ -73,7 +73,8 @@ priv fn block_after(line: [u8], state: u32) -> u32 {
 
 priv fn is_in_block(line: [u8], state: u32) -> bool { state == 1 && (line.len() == 0 || line[0] != '!') }
 
-priv fn block_in(line: str, state: u32) -> Found {
+priv fn block_in(line: str, state: u32, after: str) -> Found {
+    if after == "=" { return Found { style: 8, ranges: [], links: [] } }
     if line == "%" { return Found { style: 4, ranges: [Range { from: 0, to: 1, hides: true, near_from: 0, near_to: 1 }], links: [] } }
     let from = std.bytes.find_byte(line, 0, line.len(), '(')
     let to = std.bytes.find_byte(line, from, line.len(), ')')
@@ -286,6 +287,10 @@ test "the marks of lines that go together are seen together" {
     n.follow(change, blocks())
     assert seen(n, 1, 9, 0, 0) == "0:\n0:<(>b1<)>\n0:c\n4:<%>\n4:d\n"
     assert seen(note("%\nb\n!(c)\nd"), 0, 4, 2, 2) == "4:%\n4:b\n0:!<(>c1<)>\n0:d\n"
+}
+
+test "how a line is seen can depend on the next one" {
+    assert seen(note("a\n=\n="), 0, 3, 1, 0) == "8:a\n8:=\n0:=\n"
 }
 
 test "a very long line is seen as it is written" {

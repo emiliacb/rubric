@@ -202,6 +202,39 @@ test("the cursor stays in the screen when what scrolls is around the note", asyn
   }
 });
 
+test("a table has its columns in line, and is seen as it is written where the cursor is", async () => {
+  const text = "x\n| one | two |\n|--|:-:|\n| **a longer one** | |\n|a|b\n\ny";
+  await start(text);
+  const rows = () => browser.value('[...document.querySelectorAll("#note .table")].map((row) => [...row.querySelectorAll(".bar")].slice(0, 2).map((bar) => Math.round(bar.getBoundingClientRect().left)))');
+  const [first, ...others] = await rows();
+  expect(first[1]).toBeGreaterThan(first[0] + 80);
+  for (const row of others) expect(row).toEqual(first);
+  expect(await seen()).toBe("x\nonetwo\n\na longer one \nab\n\ny");
+  const lines = () => browser.value('[...document.querySelectorAll("#note > div > div")].map((line) => line.offsetTop)');
+  const before = await lines();
+  await mouse("mousePressed", await place("two", 1));
+  await mouse("mouseReleased", await place("two", 1));
+  await browser.value(FRAME);
+  expect((await note()).at).toEqual([11, 11]);
+  expect(await seen()).toBe(text);
+  expect(await lines()).toEqual(before);
+  await browser.type("x");
+  await browser.key("up");
+  await browser.value(FRAME);
+  expect(await seen()).toBe("x\nonetxwo\n\na longer one \nab\n\ny");
+  // Each step is a line further, whatever the browser does with rows.
+  for (const line of [1, 2, 3, 4, 5, 6]) {
+    await browser.key("down");
+    await browser.value(FRAME);
+    expect(await browser.value("note.placeOf(note.head).line")).toBe(line);
+  }
+  await browser.key("up");
+  await browser.value(FRAME);
+  expect(await browser.value("note.placeOf(note.head).line")).toBe(5);
+  await browser.value("note.select(5, 5), editor.replace(5, 6, '')");
+  expect((await both())[0]).toBe("x\n| oe | txwo |\n|--|:-:|\n| **a longer one** | |\n|a|b\n\ny");
+});
+
 test("the files that are built are enough", async () => {
   const seen = await browser.value(`(async () => {
     const { createEditor } = await import("/dist/rubric.js");

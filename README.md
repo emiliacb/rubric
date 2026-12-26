@@ -2,7 +2,7 @@
 
 A Markdown editor that shows the text as it will look: the marks hide when the cursor leaves them. It is for a web page and for a desktop window drawn with [Rune](https://github.com/anomalyco/rune). Both share the core, in [Blood](https://github.com/anomalyco/blood), and the plugins.
 
-**Markdown can be written in a page and in a window: headings, bold, italics, strike, code, quotes, lists, tasks, rules and links. A task is not ticked with a press, and there are no other plugins.** Blood is pre-alpha, and Rubric is not for production.
+**Markdown can be written in a page and in a window: headings, bold, italics, strike, code, quotes, lists, tasks, rules, links and tables. A task is not ticked with a press, and there are no other plugins.** Blood is pre-alpha, and Rubric is not for production.
 
 ## The core and the plugins
 
@@ -20,7 +20,7 @@ A plugin is an address and a manifest in JSON, which says the spaces it fills, w
 
 Only `markdown` is compiled with the editor, as a part of its own that the core does not name, because it is asked at each key and the marks have to hide with no wait. It gets a line and answers what has a style and what hides. The core passes its tests without its folder.
 
-What Markdown does not do: emphasis over several lines, a heading underlined with `---`, code by its indentation, and HTML. A mark that shows makes its own line longer, so a line that was full can fold once more.
+What Markdown does not do: emphasis over several lines, a heading underlined with `---`, code by its indentation, and HTML. A table is seen in columns while the cursor is out of it. The columns start all at the left, whatever `:-:` says, and a cell needs a blank at least. A mark that shows makes its own line longer, so a line that was full can fold once more.
 
 ## Use it
 

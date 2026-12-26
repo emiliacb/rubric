@@ -2,7 +2,7 @@
 namespace markdown
 
 /// The names of the styles, from the lowest bit on.
-pub const STYLES: str = "heading-1 heading-2 heading-3 heading-4 heading-5 heading-6 quote fence rule bold italic strike code link mark bullet number task done"
+pub const STYLES: str = "heading-1 heading-2 heading-3 heading-4 heading-5 heading-6 quote fence rule bold italic strike code link mark bullet number task done table header bar cell"
 
 priv const HEADING: u32 = 1
 priv const QUOTE: u32 = 1 << 6
@@ -18,26 +18,39 @@ priv const BULLET: u32 = 1 << 15
 priv const NUMBER: u32 = 1 << 16
 priv const TASK: u32 = 1 << 17
 priv const DONE: u32 = 1 << 18
+priv const TABLE: u32 = 1 << 19
+priv const HEADER: u32 = 1 << 20
+priv const BAR: u32 = 1 << 21
+priv const CELL: u32 = 1 << 22
 
-// What a line leaves to the next one: 0, `WORDS`, or a fence that is open, with its size from `SIZE` on.
+// What a line leaves to the next one: 0, `WORDS` with how many cells it would have, `ROW`, or a fence that is open with its size. The numbers go from `SIZE` on.
 priv const OPEN: u32 = 1
 priv const WORDS: u32 = 2
 priv const TILDES: u32 = 4
 priv const QUOTED: u32 = 8
-priv const SIZE: u32 = 16
+priv const ROW: u32 = 16
+priv const SIZE: u32 = 32
 
 /// The highest number that an item can have.
 priv const LAST: u64 = 999_999_999
 
-pub fn finder() -> rubric.Finder { rubric.Finder { next, find, joins: is_in_fence, enter } }
+pub fn finder() -> rubric.Finder { rubric.Finder { next, find, joins, enter } }
 
 pub fn next(line: [u8], state: u32) -> u32 { block(line, state).next }
 
-pub fn find(text: str, state: u32) -> rubric.Found {
+pub fn find(text: str, state: u32, after: str) -> rubric.Found {
     let b = block(text, state)
     let links: Vec<rubric.Link> = []
-    if b.from < b.to { inline(text, b.from, b.to, mut b.ranges, mut links) }
+    if b.next & WORDS != 0 && cells_of_rule(after) == (b.next / SIZE).to_u64() { b.style |= TABLE | HEADER }
+    if b.style & TABLE != 0 {
+        row(text, b.style & RULE != 0, mut b.ranges, mut links)
+    } else if b.from < b.to { inline(text, b.from, b.to, mut b.ranges, mut links) }
     rubric.Found { style: b.style, ranges: move b.ranges, links: move links }
+}
+
+/// A fence and a table are seen whole.
+priv fn joins(line: [u8], state: u32) -> bool {
+    is_in_fence(line, state) || state & (WORDS | ROW) != 0 && block(line, state).style & TABLE != 0
 }
 
 /// Whether the line is of the fence that is open. One in a quote ends with it.
@@ -90,6 +103,12 @@ priv fn block(line: [u8], state: u32) -> Block {
         in_fence(line, at, state, mut b)
         return b
     }
+    let count = if in_quote || state & WORDS == 0 { 0 } else { cells_of_rule(line) }
+    if count > 0 && count == (state / SIZE).to_u64() {
+        b.style = TABLE | RULE
+        b.next = ROW
+        return b
+    }
     let is_plain = !in_quote
     // No rule starts before it. It is looked for once and not in each item, which are many in a long line.
     let other = at
@@ -120,7 +139,10 @@ priv fn block(line: [u8], state: u32) -> Block {
         b.ranges.push(line_mark(line, at, line.len()))
         b.from = line.len()
         b.next = OPEN | (if line[at] == '~' { TILDES } else { 0 }) | (if in_quote { QUOTED } else { 0 }) | size.to_u32() * SIZE
-    } else if is_plain { b.next = WORDS }
+    } else if is_plain && state & (OPEN | ROW) == ROW {
+        b.style = TABLE
+        b.next = ROW
+    } else if is_plain { b.next = WORDS | cells(line, at).len().to_u32() * SIZE }
     b
 }
 
