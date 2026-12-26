@@ -32,8 +32,9 @@ pub fn next(line: [u8], state: u32) -> u32 { block(line, state).next }
 
 pub fn find(text: str, state: u32) -> rubric.Found {
     let b = block(text, state)
-    if b.from < b.to { inline(text, b.from, b.to, mut b.ranges) }
-    rubric.Found { style: b.style, ranges: move b.ranges }
+    let links: Vec<rubric.Link> = []
+    if b.from < b.to { inline(text, b.from, b.to, mut b.ranges, mut links) }
+    rubric.Found { style: b.style, ranges: move b.ranges, links: move links }
 }
 
 /// Whether the line is of the fence that is open. One in a quote ends with it.

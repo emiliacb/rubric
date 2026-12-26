@@ -68,14 +68,14 @@ priv fn block_after(line: [u8], state: u32) -> u32 {
 priv fn is_in_block(line: [u8], state: u32) -> bool { state == 1 && (line.len() == 0 || line[0] != '!') }
 
 priv fn block_in(line: str, state: u32) -> Found {
-    if line == "%" { return Found { style: 4, ranges: [Range { from: 0, to: 1, hides: true, near_from: 0, near_to: 1 }] } }
+    if line == "%" { return Found { style: 4, ranges: [Range { from: 0, to: 1, hides: true, near_from: 0, near_to: 1 }], links: [] } }
     let from = std.bytes.find_byte(line, 0, line.len(), '(')
     let to = std.bytes.find_byte(line, from, line.len(), ')')
     let is_in = is_in_block(line, state)
-    if is_in || to == line.len() { return Found { style: if is_in { 4 } else { 0 }, ranges: [] } }
+    if is_in || to == line.len() { return Found { style: if is_in { 4 } else { 0 }, ranges: [], links: [] } }
     let ranges: Vec<Range> = [Range { from, to: to + 1, style: 1 }]
     for at in [from, to] { ranges.push(Range { from: at, to: at + 1, style: 2, hides: true, near_from: from, near_to: to + 1 }) }
-    Found { style: 0, ranges: move ranges }
+    Found { style: 0, ranges: move ranges, links: [Link { from, to: to + 1, target_from: from + 1, target_to: to }] }
 }
 
 priv fn note(s: str) -> Note { Note.new(bytes(s), blocks()) }
@@ -215,6 +215,15 @@ test "a mark is seen while the selection touches what it marks" {
     for (from, to) in [(0u64, 2u64), (4, 4), (5, 5), (0, 9)] { assert seen(n, 0, 1, from, to) == "0:a (3b1)3 c\n" }
     for (from, to) in [(0u64, 1u64), (6, 9), (1, 0)] { assert seen(n, 0, 1, from, to) == "0:a <(>b1<)> c\n" }
     assert seen(n, 1, 9, 0, 0) == "0:d\n"
+}
+
+test "a link is found by any place that touches it" {
+    let n = note("a\nb (c) d")
+    for at in [4u64, 5, 7] {
+        let .Some(link) = n.link_at(at, blocks()) else { return }
+        assert link.from == 4 && link.to == 7 && link.target_from == 5 && link.target_to == 6
+    }
+    for at in [0u64, 1, 3, 8, 99] { assert n.link_at(at, blocks()) is .None }
 }
 
 test "the marks of lines that go together are seen together" {

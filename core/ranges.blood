@@ -12,8 +12,11 @@ namespace rubric
     pub near_to: u64 = 0
 }
 
-/// `style` is the one of all the line.
-pub struct Found { pub style: u32, pub ranges: Vec<Range> }
+/// From `from` to `to` something leads to what is written from `target_from` to `target_to`.
+@derive(Copy) pub struct Link { pub from: u64, pub to: u64, pub target_from: u64, pub target_to: u64 }
+
+/// `style` is the one of all the line. If a link is inside another one it goes first.
+pub struct Found { pub style: u32, pub ranges: Vec<Range>, pub links: Vec<Link> }
 
 /// What a plugin gives. Each line gets the number that the one before left, and the first one gets 0.
 @derive(Copy) pub struct Finder {
@@ -104,8 +107,7 @@ pub fn Note.look_into(n: Note, first: u64, count: u64, from: u64, to: u64, finde
         if i >= first + count { break }
         let line = n.lines[i]
         let styles: Vec<u32> = Vec.filled(line.size, 0)
-        let text = if line.size > LONG { "" } else { n.text.to_str_range(start, start + line.size) ?? "" }
-        let found = find(text, line.state)
+        let found = find(text_of(n, line, start), line.state)
         for range in found.ranges {
             let is_near = low <= high && low <= start + range.near_to && high >= start + range.near_from
             let style = if range.hides && !is_near { range.style | HIDDEN } else { range.style }
@@ -114,6 +116,24 @@ pub fn Note.look_into(n: Note, first: u64, count: u64, from: u64, to: u64, finde
         push_parts(found.style, styles, mut out)
         start += line.size + 1
     }
+}
+
+/// It is empty for a line that is too long.
+priv fn text_of(n: Note, line: Line, start: u64) -> str {
+    if line.size > LONG { "" } else { n.text.to_str_range(start, start + line.size) ?? "" }
+}
+
+/// The link that a place touches, in bytes of the text.
+pub fn Note.link_at(n: Note, at: u64, finder: Finder) -> Option<Link> {
+    let p = line_at(n, at)
+    let line = n.lines[p.line]
+    let find = finder.find
+    for link in find(text_of(n, line, p.start), line.state).links {
+        if p.start + link.from <= at && at <= p.start + link.to {
+            return .Some(Link { from: p.start + link.from, to: p.start + link.to, target_from: p.start + link.target_from, target_to: p.start + link.target_to })
+        }
+    }
+    .None
 }
 
 priv fn push_parts(style: u32, styles: Vec<u32>, mut out: Vec<u32>) {

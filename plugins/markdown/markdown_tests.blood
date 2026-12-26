@@ -106,6 +106,21 @@ test "links" {
     ]) == ""
 }
 
+test "a link says where it leads" {
+    let cases = [
+        ("[a](b) c", "b"), ("[a *b*](/c(d) \"e\")", "/c(d)"), ("[a](<b c> 'd')", "b c"), ("[a]( b\\)c )", "b\\)c"), ("[a]()", ""), ("[a](<>)", ""),
+        ("[[a b]]", "a b"), ("[[a|c]]", "a"), ("[[|c]]", "|c"), ("<https://a.b/c>", "https://a.b/c"), ("www.a.b.", "www.a.b"), ("![a](b.png)", "b.png"),
+        ("[![a](b)](c)", "b"), ("- [ ] [a](b)", "b"), ("# [[a]]", "a"), ("**[a](b)**", "b"),
+    ]
+    for (text, target) in cases {
+        let links = find(text, 0).links
+        assert links.len() > 0
+        assert text[links[0].target_from..links[0].target_to] == target
+    }
+    for text in ["a [b] (c)", "`[a](b)`", "[](c)", "\\[a](b)"] { assert find(text, 0).links.is_empty() }
+    assert find("[a](b)", next("```", 0)).links.is_empty()
+}
+
 test "headings and rules" {
     assert wrong([
         ("# a *b*", "heading-1: <# >a <*>{italic b}<*>"),
@@ -178,5 +193,6 @@ test "random lines never break it" (seed: u64) {
         for _ in 0..r.below(30) { text.push(parts[r.below(parts.len())]) }
         let at = r.below(text.len() + 1)
         assert seen(text, at, at).len() >= text.len()
+        for link in find(text, 0).links { assert text[link.from..link.to].contains(text[link.target_from..link.target_to]) }
     }
 }

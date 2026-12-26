@@ -104,6 +104,21 @@ pub fn look(note: u64, first: u32, count: u32, from: u32, to: u32, mut out: [u32
     numbers.len().to_u32()
 }
 
+/// Fills `out` with where the link that a place touches starts and ends, and where the words that it leads to do. It is `REFUSED` if there is none.
+@export("rubric_link")
+pub fn link(note: u64, at: u32, mut out: [u32]) -> u32 {
+    if out.len() < 4 { return REFUSED }
+    let .Some(n) = std.hot.try_box_take<rubric.Note>(note) else { return 0 }
+    let found = n.link_at(at.to_u64(), markdown.finder())
+    let _ = std.hot.try_box_put<rubric.Note>(note, move n)
+    let .Some(link) = found else { return REFUSED }
+    out[0] = link.from.to_u32()
+    out[1] = link.to.to_u32()
+    out[2] = link.target_from.to_u32()
+    out[3] = link.target_to.to_u32()
+    DONE
+}
+
 /// The names of the styles, with a space between them. The first one is the lowest bit of a style.
 @export("rubric_styles")
 pub fn styles(mut out: [u8]) -> u32 {
