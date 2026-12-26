@@ -21,14 +21,24 @@ for (const { name, do: steps, text, at } of cases) {
   });
 }
 
-test("what is composed and left without a letter erases what was selected, and undo brings it back", async () => {
-  await browser.type("one two");
+test("a word that is dragged is moved, and a text from outside is inserted where it falls", async () => {
+  const drag = (types, text, at) => browser.value(`(() => {
+    const range = document.createRange();
+    range.setStart(document.querySelector("#note > div > div").firstChild, ${at});
+    const { x, y } = range.getBoundingClientRect();
+    const dataTransfer = new DataTransfer();
+    dataTransfer.setData("text/plain", "${text}");
+    for (const type of ${JSON.stringify(types)}) document.querySelector("#note").dispatchEvent(new DragEvent(type, { dataTransfer, clientX: x + 1, clientY: y + 5, bubbles: true, cancelable: true }));
+  })()`);
+  await browser.type("one two three");
   await browser.key("alt+shift+left");
-  for (const text of ["´", ""]) await browser.cdp("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
-  await browser.type("x");
-  expect(await both()).toEqual(["one x", "one x"]);
-  await browser.key("cmd+z");
-  expect(await note()).toEqual({ text: "one two", at: [7, 4] });
+  await drag(["dragstart", "drop", "dragend"], "three", 0);
+  expect(await both()).toEqual(["threeone two ", "threeone two "]);
+  await browser.key("alt+shift+left");
+  await drag(["dragstart", "drop", "dragend"], "three", 9);
+  expect(await both()).toEqual(["one threetwo ", "one threetwo "]);
+  await drag(["drop"], "ñ", 3);
+  expect(await both()).toEqual(["oneñ threetwo ", "oneñ threetwo "]);
 });
 
 test("a core that breaks loses the edit that broke it, and nothing else", async () => {

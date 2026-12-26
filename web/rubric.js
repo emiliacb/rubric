@@ -21,6 +21,7 @@ export class Editor {
   #onChange;
   #lines = [];
   #composing = false;
+  #dragging = false;
   #stop = new AbortController();
 
   constructor(root, note, onChange) {
@@ -47,6 +48,9 @@ export class Editor {
       this.#copy(event);
       if (note.anchor !== note.head) this.#draw(note.erase(LETTER, false));
     });
+    on(root, "dragstart", () => { this.#dragging = true; });
+    on(root, "dragend", () => { this.#dragging = false; });
+    on(root, "drop", (event) => this.#drop(event));
     on(root, "compositionstart", () => {
       this.#take();
       this.#composing = true;
@@ -60,7 +64,7 @@ export class Editor {
   }
 
   #byteOf(node, offset) {
-    if (!this.#root.contains(node)) return null;
+    if (!node || !this.#root.contains(node)) return null;
     if (node === this.#root || node.parentNode === this.#root) {
       // Between lines, as when a browser selects all of it.
       const next = node.childNodes[offset];
@@ -155,7 +159,7 @@ export class Editor {
     this.#take();
     const { note } = this;
     const type = event.inputType;
-    if (["insertReplacementText", "insertFromDrop", "deleteByDrag"].includes(type)) {
+    if (type === "insertReplacementText") {
       const [range] = event.getTargetRanges();
       note.select(this.#byteOf(range.startContainer, range.startOffset), this.#byteOf(range.endContainer, range.endOffset));
     }
@@ -184,6 +188,25 @@ export class Editor {
       note.move(isMac && metaKey ? LINE : (isMac ? altKey : ctrlKey) ? WORD : LETTER, key === "ArrowRight", shiftKey);
       this.#show();
     }
+  }
+
+  /** What is dragged from the note itself is moved. */
+  #drop(event) {
+    event.preventDefault();
+    const { note } = this;
+    const { offsetNode, offset } = document.caretPositionFromPoint(event.clientX, event.clientY) ?? {};
+    let at = this.#byteOf(offsetNode, offset);
+    const text = this.#dragging ? note.selected : event.dataTransfer.getData("text/plain");
+    if (at === null || !text) return;
+    if (this.#dragging) {
+      const [from, to] = [note.anchor, note.head].sort((a, b) => a - b);
+      if (at >= from && at <= to) return;
+      this.#draw(note.erase(LETTER, false));
+      if (at > to) at -= to - from;
+    }
+    note.select(at, at);
+    this.#draw(note.insert(text));
+    this.#root.focus();
   }
 
   #copy(event) {

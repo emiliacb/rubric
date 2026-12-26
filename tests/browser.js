@@ -54,10 +54,12 @@ export async function openBrowser() {
       else await cdp("Input.insertText", { text: segment });
     }
   }
-  /** What a dead key or a Japanese keyboard shows before the last one, which is what stays. */
+  /** What a dead key or a Japanese keyboard shows before the last one, which is what stays. If that one is empty, nothing does. */
   async function compose(steps) {
-    for (const text of steps.slice(0, -1)) await cdp("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
-    await cdp("Input.insertText", { text: steps.at(-1) });
+    for (const text of steps) {
+      if (text && text === steps.at(-1)) await cdp("Input.insertText", { text });
+      else await cdp("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+    }
   }
 
   await cdp("Runtime.enable");
