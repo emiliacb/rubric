@@ -16,10 +16,11 @@ namespace rubric
 pub struct Found { style: u32, ranges: Vec<Range> }
 
 /// What a plugin gives. Each line gets the number that the one before left, and the first one gets 0.
-/// If that number is odd the line goes with the one before, and what hides in them is seen together.
 @derive(Copy) pub struct Finder {
     next: fn([u8], u32) -> u32
     find: fn(str, u32) -> Found
+    /// Whether a line goes with the one before, so that what hides in them is seen together.
+    joins: fn([u8], u32) -> bool
 }
 
 @derive(Copy, Eq) pub struct Line { size: u64, state: u32 }
@@ -94,7 +95,7 @@ pub fn Note.follow(mut n: Note, change: Change, finder: Finder) {
 /// How `count` lines look from `first` on, with the selection from `from` to `to`. If `from` is after `to` there is none.
 /// For each line it adds to `out` its style, how many parts it has, and the bytes and the style of each one.
 pub fn Note.look(n: Note, first: u64, count: u64, from: u64, to: u64, finder: Finder, mut out: Vec<u32>) {
-    let (low, high) = if from <= to { joined(n, from, to) } else { (from, to) }
+    let (low, high) = if from <= to { joined(n, from, to, finder) } else { (from, to) }
     let find = finder.find
     if first >= n.lines.len() { return }
     let start = start_of(n, first)
@@ -129,20 +130,23 @@ priv fn push_parts(style: u32, styles: Vec<u32>, mut out: Vec<u32>) {
 }
 
 /// The selection with all the lines that go together with the ones where it starts and ends.
-priv fn joined(n: Note, from: u64, to: u64) -> (u64, u64) {
+priv fn joined(n: Note, from: u64, to: u64, finder: Finder) -> (u64, u64) {
     let low = from
     let high = to
     let p = line_at(n, from)
-    while p.line > 0 && is_joined(n.lines[p.line]) {
+    while p.line > 0 && is_joined(n, p, finder) {
         p = before(n, p)
         low = p.start
     }
     p = line_at(n, to)
-    while p.line + 1 < n.lines.len() && is_joined(n.lines[p.line + 1]) {
+    while p.line + 1 < n.lines.len() && is_joined(n, after(n, p), finder) {
         p = after(n, p)
         high = p.start + n.lines[p.line].size
     }
     (low, high)
 }
 
-priv fn is_joined(line: Line) -> bool { line.state & 1 == 1 }
+priv fn is_joined(n: Note, p: Place, finder: Finder) -> bool {
+    let joins = finder.joins
+    joins(n.text.view_range(p.start, p.start + n.lines[p.line].size), n.lines[p.line].state)
+}

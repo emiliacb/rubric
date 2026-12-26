@@ -6,11 +6,13 @@ const DONE: u32 = 1
 const REFUSED: u32 = 2
 
 /// No line has a style yet.
-priv fn finder() -> rubric.Finder { rubric.Finder { next: next, find: find } }
+priv fn finder() -> rubric.Finder { rubric.Finder { next: next, find: find, joins: joins } }
 
 priv fn next(_line: [u8], _state: u32) -> u32 { 0 }
 
 priv fn find(_line: str, _state: u32) -> rubric.Found { rubric.Found { style: 0, ranges: [] } }
+
+priv fn joins(_line: [u8], _state: u32) -> bool { false }
 
 /// Answers 0 if the text is not UTF-8.
 @export("rubric_open")
