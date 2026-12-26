@@ -1,6 +1,7 @@
 /** The note in a page: what the keys do, what is drawn, and a core that breaks. */
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { openBrowser } from "./browser.js";
+import { join } from "node:path";
 import cases from "./keys.json";
 
 let browser;
@@ -233,6 +234,48 @@ test("a table has its columns in line, and is seen as it is written where the cu
   expect(await browser.value("note.placeOf(note.head).line")).toBe(5);
   await browser.value("note.select(5, 5), editor.replace(5, 6, '')");
   expect((await both())[0]).toBe("x\n| oe | txwo |\n|--|:-:|\n| **a longer one** | |\n|a|b\n\ny");
+});
+
+const SIZES = await Bun.file(join(import.meta.dir, "previews/sizes.json")).json();
+/** The page gives a picture of the tests for each address, and its size if `isKnown`. */
+const startPictures = (text, isKnown = true) => browser.value(`start(${JSON.stringify(text)}, { picture(address) {
+  const its = ${JSON.stringify(SIZES.pictures)}.find(({ file }) => address === file);
+  const src = "/tests/previews/" + address;
+  return address === "no" ? null : ${isKnown} && its ? { src, width: its.is[0], height: its.is[1] } : src;
+} }).then(() => ${FRAME})`);
+const ARRIVED = 'Promise.all([...document.querySelectorAll("#note img")].map((img) => img.complete || new Promise((done) => { img.addEventListener("load", done); img.addEventListener("error", done); })))';
+const boxes = () => browser.value('[...document.querySelectorAll("#note img")].map((img) => [img.offsetWidth, img.offsetHeight])');
+
+test("a picture is seen with its size before it arrives, and never bigger than it is", async () => {
+  const pictures = SIZES.pictures.filter(({ refused }) => !refused);
+  const text = "x\n" + pictures.map(({ file }) => `![${file}](${file})`).join("\n");
+  await startPictures(text);
+  await browser.value('document.querySelector("#note").style.width = "680px"');
+  const wanted = pictures.map(({ note: size }) => size);
+  for (const [i, box] of (await boxes()).entries()) for (const side of [0, 1]) expect(Math.abs(box[side] - wanted[i][side])).toBeLessThanOrEqual(1);
+  expect(await boxes()).toHaveLength(pictures.length);
+  const before = await boxes();
+  await browser.value(ARRIVED);
+  expect(await boxes()).toEqual(before);
+  expect((await both())[0]).toBe(text);
+});
+
+test("a picture is seen as it is written where the cursor is", async () => {
+  const text = "x\n![a dot](1-1.png)\na ![](16-9.png)![two](9-16.png) b\n![no](no) ![](no)\n![lost](lost.png)";
+  await startPictures(text, false);
+  await browser.value(ARRIVED);
+  await browser.value(FRAME);
+  expect(await browser.value('[...document.querySelectorAll("#note img")].map((img) => [img.alt, img.src.split("/").at(-1)])')).toEqual([["a dot", "1-1.png"], ["", "16-9.png"], ["two", "9-16.png"]]);
+  expect(await seen()).toBe("x\n\na  b\nno ![](no)\nlost");
+  expect(await both()).toEqual([text, text]);
+  await browser.key("down");
+  await browser.value(FRAME);
+  expect(await seen()).toBe("x\n![a dot](1-1.png)\na  b\nno ![](no)\nlost");
+  await browser.key("cmd+right");
+  await browser.key("left");
+  await browser.key("left");
+  await browser.type("s");
+  expect((await both())[0]).toBe(text.replace("1-1.png", "1-1.pnsg"));
 });
 
 test("the files that are built are enough", async () => {

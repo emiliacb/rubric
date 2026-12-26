@@ -2,7 +2,7 @@
 namespace markdown
 
 /// The names of the styles, from the lowest bit on.
-pub const STYLES: str = "heading-1 heading-2 heading-3 heading-4 heading-5 heading-6 quote fence rule bold italic strike code link mark bullet number task done table header bar cell"
+pub const STYLES: str = "heading-1 heading-2 heading-3 heading-4 heading-5 heading-6 quote fence rule bold italic strike code link mark bullet number task done table header bar cell picture"
 
 priv const HEADING: u32 = 1
 priv const QUOTE: u32 = 1 << 6
@@ -22,6 +22,7 @@ priv const TABLE: u32 = 1 << 19
 priv const HEADER: u32 = 1 << 20
 priv const BAR: u32 = 1 << 21
 priv const CELL: u32 = 1 << 22
+priv const PICTURE: u32 = 1 << 23
 
 // What a line leaves to the next one: 0, `WORDS` with how many cells it would have, `ROW`, or a fence that is open with its size. The numbers go from `SIZE` on.
 priv const OPEN: u32 = 1
