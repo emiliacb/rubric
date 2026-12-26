@@ -1,4 +1,10 @@
 .rubric {
+  --rubric-accent: light-dark(#2563eb, #7aa7ff);
+  --rubric-quiet: light-dark(#8a8a8a, #8c8c8c);
+  --rubric-fill: light-dark(#f2f2f2, #262626);
+  --rubric-line: light-dark(#dcdcdc, #3a3a3a);
+  --rubric-cursor: var(--rubric-accent);
+  caret-color: var(--rubric-cursor);
   overflow: auto;
   outline: 0;
   white-space: pre-wrap;
@@ -8,4 +14,14 @@
 .rubric > div {
   content-visibility: auto;
   contain-intrinsic-size: auto 100lh;
+}
+
+.rubric .hidden {
+  display: none;
+}
+
+/* A line where everything hides keeps its height, and a place for the mouse. */
+.rubric .blank .hidden {
+  display: inline;
+  color: transparent;
 }
