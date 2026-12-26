@@ -29,7 +29,7 @@ Only `markdown` is compiled with the editor, as a part of its own that the core 
 Each one arrives with its first file.
 
 - `core/`: the text, undo, movement and the spaces, in Blood
-- `plugins/`: one folder for each plugin
+- `plugins/`: the only one that is compiled with the editor, `markdown`
 - `web/`: the typing and the drawing in a page, in JavaScript
 - `window/`: the same in a desktop window, in Rust
 - `tests/`: the cases that both have to pass
