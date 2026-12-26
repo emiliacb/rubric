@@ -4,12 +4,13 @@ use rubric_window::markdown;
 use rubric_window::style::{Colors, Theme};
 use rune::rune_json::{Value, parse_owned};
 use rune::tooling::{HeadlessStepper, HeadlessStepperConfig};
-use rune::{App, AppSpec, Cx, El, Ime, Key, KeyEvent, Mods, ScrollSpec, Tx};
+use rune::{App, AppSpec, Cx, El, Ime, Key, KeyEvent, Mods, PhysicalInput, ScrollSpec, Tx};
 
 struct Ui {
     field: Field,
     /// How many times the field said that its text changed.
     changes: usize,
+    links: Vec<String>,
 }
 
 impl HasField for Ui {
@@ -21,6 +22,9 @@ impl HasField for Ui {
     }
     fn text_changed(&mut self, _: &mut Tx) {
         self.changes += 1;
+    }
+    fn link_pressed(&mut self, link: &str, _: &mut Tx) {
+        self.links.push(link.into());
     }
 }
 
@@ -41,7 +45,7 @@ impl Person {
     }
 
     fn with(text: &str, dark: bool) -> Self {
-        let app = App::new(AppSpec::new("test", (800.0, 600.0), || Ui { field: Field::new("note", "", markdown::style), changes: 0 }, page)).on_ime(field::ime::<Ui>);
+        let app = App::new(AppSpec::new("test", (800.0, 600.0), || Ui { field: Field::new("note", "", markdown::style), changes: 0, links: Vec::new() }, page)).on_ime(field::ime::<Ui>);
         let mut window = HeadlessStepper::new(app, HeadlessStepperConfig { size: Some((800.0, 600.0)), scale: 2.0, dark, ..Default::default() }).unwrap();
         window.state_mut().field = Field::new("note", text, markdown::style);
         window.step_frame().unwrap();
@@ -358,6 +362,30 @@ fn the_app_says_the_size_and_the_colors() {
     let picture = person.window.read_rgba_buffer().unwrap();
     assert_eq!(picture.bytes[..3], [0x12, 0x34, 0x56]);
     person.picture("window-theme.png");
+}
+
+#[test]
+fn a_link_is_told_when_it_is_pressed() {
+    let text = "x\none [two](https://a.b) three\n[[a page|four]]";
+    let mut person = Person::new(text);
+    person.press_at(66.0, 60.0, 1);
+    assert_eq!(person.window.state_mut().links, ["https://a.b"]);
+    assert_eq!(person.note().2, 0);
+    person.press_at(36.0, 87.0, 1);
+    assert_eq!(person.window.state_mut().links, ["https://a.b", "a page"]);
+    // Beside a link, and in one where the cursor is.
+    for (x, y) in [(300.0, 87.0), (36.0, 87.0), (120.0, 60.0), (30.0, 60.0)] {
+        person.press_at(x, y, 1);
+        assert_eq!(person.window.state_mut().links.len(), 2, "{x} {y}");
+    }
+    person.window.runtime_mut().physical_input(PhysicalInput::Modifiers(Mods { alt: true, ..Mods::NONE }));
+    person.press_at(66.0, 60.0, 1);
+    assert_eq!(person.window.state_mut().links.len(), 2);
+    assert!((7..=10).contains(&person.note().2));
+    person.window.runtime_mut().physical_input(PhysicalInput::Modifiers(Mods { cmd: true, ..Mods::NONE }));
+    person.press_at(75.0, 60.0, 1);
+    assert_eq!(person.window.state_mut().links.len(), 3);
+    assert_eq!(person.note().0, text);
 }
 
 #[test]

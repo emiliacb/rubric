@@ -134,6 +134,20 @@ export class Note {
     }
   }
 
+  /** The link that a byte touches: where it starts and ends, and the text that it leads to. */
+  linkAt(byte) {
+    try {
+      let code;
+      const places = this.#fill(16, (at) => { code = this.#core.rubric_link(this.#id, byte, at, 4); });
+      if (code !== DONE) return null;
+      const [from, to, start, end] = new Uint32Array(places.buffer);
+      return { from, to, text: this.#read(start, end - start) };
+    } catch (error) {
+      this.#openAgain(error);
+      return null;
+    }
+  }
+
   /** Says which lines are other ones: from `first`, `removed` went away and `added` came. It is null if nothing was done. */
   #act(call) {
     try {

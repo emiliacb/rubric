@@ -2,7 +2,7 @@
 
 A Markdown editor that shows the text as it will look: the marks hide when the cursor leaves them. It is for a web page and for a desktop window drawn with [Rune](https://github.com/anomalyco/rune). Both share the core, in [Blood](https://github.com/anomalyco/blood), and the plugins.
 
-**Markdown can be written in a page and in a window: headings, bold, italics, strike, code, quotes, lists, tasks, rules and links. A link does not open yet, a task is not ticked with a press, and there are no other plugins.** Blood is pre-alpha, and Rubric is not for production.
+**Markdown can be written in a page and in a window: headings, bold, italics, strike, code, quotes, lists, tasks, rules and links. A task is not ticked with a press, and there are no other plugins.** Blood is pre-alpha, and Rubric is not for production.
 
 ## The core and the plugins
 
@@ -28,16 +28,18 @@ In a page, with the styles `web/rubric.css` and `plugins/markdown/markdown.css`:
 
 ```js
 import { createEditor } from "./web/rubric.js";
-const editor = await createEditor(element, { core: "/dist/rubric.wasm", text, onChange });
+const editor = await createEditor(element, { core: "/dist/rubric.wasm", text, onChange, onLink });
 editor.note.text; // the text now
 editor.marks = true; // the marks are always seen, as in a source; false hides them again
 editor.replace(from, to, "[[a note]]"); // two bytes, and the text that goes there
 editor.close();
 ```
 
+A press on a link calls `onLink` with its address as it is written, or with the page of a `[[page]]`. It opens nothing alone. If the cursor is in the link, or its marks are always seen, a press puts the cursor there, and cmd+click calls `onLink`; alt+click always puts the cursor in it. The arrows do too. To select with the mouse, start beside the link or hold alt.
+
 `core` can be a `WebAssembly.Module` too. With `height: auto; overflow: visible` the note is as high as its text, and what scrolls around it moves to keep the cursor seen. `scroll-padding` there says how much is covered, as by a header that stays.
 
-In a window, `Field::new("note", &text, markdown::style)`, as in `window/src/main.rs`. `field.shows_marks` and `field::replace` do the same there, and `HasField::text_changed` is called when the text is another one. `field.theme` has the font, the size, the height of a line, the padding and the colors. Inside a page of the app that scrolls, `field.scroller` is the key of what scrolls, and the field is as high as its text. The colors and the sizes of a page are variables of CSS, like `--rubric-accent` and `--markdown-heading-1`.
+In a window, `Field::new("note", &text, markdown::style)`, as in `window/src/main.rs`. `field.shows_marks` and `field::replace` do the same there, and `HasField::text_changed` is called when the text is another one, and `HasField::link_pressed` as `onLink`. `field.theme` has the font, the size, the height of a line, the padding and the colors. Inside a page of the app that scrolls, `field.scroller` is the key of what scrolls, and the field is as high as its text. The colors and the sizes of a page are variables of CSS, like `--rubric-accent` and `--markdown-heading-1`.
 
 ## The tests
 

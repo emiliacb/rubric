@@ -1,8 +1,8 @@
 //! The field where a note is written. Rune draws and gives the keys, and the core has the text.
 use rune::text::TextHighlight;
-use rune::{Cx, Drag, El, GrowthSpec, Ime, InlineAlign, InlineBox, Key, KeyEvent, Phase, ScrollSpec, Span, TextDecoration, TextStyle, Tx};
+use rune::{Cx, Drag, El, GrowthSpec, Ime, InlineAlign, InlineBox, Key, KeyEvent, Phase, ScrollSpec, Span, TextDecoration, TextHit, TextStyle, Tx};
 
-use crate::note::{Look, Note, Unit, styles};
+use crate::note::{Link, Look, Note, Unit, styles};
 use crate::style::{Colors, Sign, Style, Styler, Theme};
 
 pub struct Field {
@@ -24,6 +24,9 @@ pub struct Field {
     held: Option<Option<(usize, usize)>>,
     /// The byte where the mouse was pressed.
     pressed: usize,
+    /// The link that the mouse is pressing, and the byte at the left side of the mouse, to find it.
+    link: Option<Link>,
+    before: Option<usize>,
     /// Where the cursor was drawn, in the window.
     cursor: [f32; 4],
     /// The side where the up and down keys go, while no other key is pressed.
@@ -36,6 +39,8 @@ pub trait HasField: 'static {
     fn field_mut(&mut self) -> &mut Field;
     /// The text of the field is another one now.
     fn text_changed(&mut self, _tx: &mut Tx) {}
+    /// A link was pressed: its address, or the words between "[[" and "]]".
+    fn link_pressed(&mut self, _link: &str, _tx: &mut Tx) {}
 }
 
 /// Does `f`, and tells the app if the text changed.
@@ -65,7 +70,7 @@ pub fn replace<S: HasField>(state: &mut S, from: usize, to: usize, text: &str, t
 
 impl Field {
     pub fn new(key: &'static str, text: &str, styler: Styler) -> Self {
-        Self { note: Note::new(text), shows_marks: false, theme: Theme::default(), scroller: None, key, styles: styles(), styler, composed: String::new(), is_focused: false, held: None, pressed: 0, cursor: [0.0; 4], column: None }
+        Self { note: Note::new(text), shows_marks: false, theme: Theme::default(), scroller: None, key, styles: styles(), styler, composed: String::new(), is_focused: false, held: None, pressed: 0, link: None, before: None, cursor: [0.0; 4], column: None }
     }
 
     /// The text of a line as it is seen, without the marks that hide.
@@ -286,23 +291,62 @@ fn go_to_line<S: HasField>(field: &mut Field, down: bool, extend: bool, tx: &mut
     });
 }
 
+/// The link that the mouse opens: one where the cursor is not, or any with the command key. With alt the cursor goes in it.
+fn find_link<S: HasField>(field: &Field, drag: &Drag, tx: &mut Tx, then: impl FnOnce(&mut S, Option<Link>, &mut Tx) + 'static) {
+    let (key, mods, [x, y]) = (field.key, drag.press_mods, drag.window_point());
+    // Beyond the last letter of a line Rune answers with its end, so the letter under the mouse is told by its two sides.
+    let side = field.theme.size * 0.3;
+    let byte_of = |field: &Field, hit: Option<TextHit>| hit.and_then(|hit| field.byte_of(hit.key()?, hit.offset())).map(|byte| field.past(byte, byte));
+    // One inside of the other would come after the next move of the mouse.
+    tx.text_at_in(key, x - side, y, false, move |state: &mut S, hit, _| state.field_mut().before = byte_of(state.field(), hit));
+    tx.text_at_in(key, x + side, y, false, move |state: &mut S, hit, tx| {
+        let field = state.field();
+        let selected = field.note.selected();
+        let link = field.before.zip(byte_of(field, hit)).and_then(|(before, after)| {
+            let link = field.note.link_at(after).or_else(|| field.note.link_at(before))?;
+            let is_inside = field.is_focused && selected.start <= link.range.end && selected.end >= link.range.start;
+            let opens = mods.cmd || !field.shows_marks && !is_inside;
+            (before < link.range.end && after > link.range.start && opens && !mods.alt && !mods.shift).then_some(link)
+        });
+        then(state, link, tx);
+    });
+}
+
 fn dragged<S: HasField>(state: &mut S, drag: &mut Drag, tx: &mut Tx) {
     let field = state.field_mut();
-    if drag.phase == Phase::Up {
-        field.held = None;
-        return;
+    match drag.phase {
+        Phase::Down => {
+            field.held = Some(field.near());
+            find_link(field, drag, tx, |state: &mut S, link, _| state.field_mut().link = link);
+            select_to::<S>(field, drag, tx);
+        }
+        Phase::Up => {
+            field.held = None;
+            if drag.cancelled() {
+                field.link = None;
+            } else if field.link.is_some() {
+                find_link(field, drag, tx, |state: &mut S, found, tx| {
+                    if let Some(link) = state.field_mut().link.take().filter(|link| found.as_ref() == Some(link)) {
+                        state.link_pressed(&link.target, tx);
+                    }
+                });
+            }
+        }
+        _ if drag.clicks == 1 => select_to::<S>(field, drag, tx),
+        _ => {}
     }
-    let (is_down, clicks) = (drag.phase == Phase::Down, drag.clicks);
-    let extends = drag.press_mods.shift;
-    if is_down {
-        field.held = Some(field.near());
-        tx.focus(field.key, false);
-    } else if clicks > 1 {
-        return;
-    }
-    let [x, y] = drag.window_point();
+}
+
+fn select_to<S: HasField>(field: &Field, drag: &Drag, tx: &mut Tx) {
+    let (is_down, clicks, extends, [x, y]) = (drag.phase == Phase::Down, drag.clicks, drag.press_mods.shift, drag.window_point());
     tx.text_at_in(field.key, x, y, true, move |state: &mut S, hit, tx| {
         let field = state.field_mut();
+        if field.link.is_some() {
+            return;
+        }
+        if is_down {
+            tx.focus(field.key, false);
+        }
         if is_down && clicks > 1 {
             // The first press can show marks, which move the word that this one is for.
             field.note.select(field.pressed, field.pressed);
