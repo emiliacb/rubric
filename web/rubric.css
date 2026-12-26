@@ -1,0 +1,11 @@
+.rubric {
+  overflow: auto;
+  outline: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rubric > div {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 100lh;
+}
