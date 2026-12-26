@@ -1,0 +1,4 @@
+Package {
+    name: "markdown"
+    deps: [Dep { name: "rubric" }]
+}
