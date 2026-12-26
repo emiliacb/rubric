@@ -3,9 +3,9 @@ import { join } from "node:path";
 
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const ROOT = join(import.meta.dir, "..");
-const KEYS = { left: ["ArrowLeft", 37], up: ["ArrowUp", 38], right: ["ArrowRight", 39], down: ["ArrowDown", 40], backspace: ["Backspace", 8], delete: ["Delete", 46], enter: ["Enter", 13] };
+const KEYS = { left: ["ArrowLeft", 37], up: ["ArrowUp", 38], right: ["ArrowRight", 39], down: ["ArrowDown", 40], backspace: ["Backspace", 8], delete: ["Delete", 46], enter: ["Enter", 13], end: ["End", 35] };
 // A Mac turns these keys into what they do, and a Chrome without a window does not.
-const COMMANDS = { "alt+backspace": "deleteWordBackward", "cmd+backspace": "deleteToBeginningOfLine", "alt+delete": "deleteWordForward", "cmd+a": "selectAll", "cmd+c": "copy", "cmd+x": "cut", "cmd+v": "paste" };
+const COMMANDS = { "alt+backspace": "deleteWordBackward", "cmd+backspace": "deleteToBeginningOfLine", "alt+delete": "deleteWordForward", "cmd+down": "moveToEndOfDocument", end: "moveToRightEndOfLine", "cmd+a": "selectAll", "cmd+c": "copy", "cmd+x": "cut", "cmd+v": "paste" };
 
 export async function openBrowser() {
   const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: ({ url }) => new Response(Bun.file(join(ROOT, new URL(url).pathname))) });
