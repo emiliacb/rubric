@@ -146,6 +146,45 @@ test("what is composed over a selection leaves nothing in memory", async () => {
   expect(await nodes() - before).toBeLessThan(300);
 });
 
+test("the marks can be always seen, and nothing is lost when that changes", async () => {
+  const text = "# a **b**\n- [x] c\n---\nd";
+  await start(`${text}\nñ`);
+  await browser.key("cmd+down");
+  await browser.type("x");
+  await browser.key("shift+left");
+  const hidden = await seen();
+  expect(hidden).toBe("a b\n c\n\nd\nñx");
+  const at = (await note()).at;
+  const selected = () => browser.value("[getSelection().toString(), document.activeElement.id]");
+  await browser.value("editor.marks = true");
+  expect(await seen()).toBe(`${text}\nñx`);
+  expect([(await note()).at, await selected()]).toEqual([at, ["x", "note"]]);
+  await browser.value('document.querySelector("#note").blur()');
+  expect(await seen()).toBe(`${text}\nñx`);
+  await browser.value('document.querySelector("#note").focus()');
+  await browser.compose(["´", "é"]);
+  expect(await seen()).toBe(`${text}\nñé`);
+  await browser.value("editor.marks = false");
+  expect(await seen()).toBe("a b\n c\n\nd\nñé");
+  await browser.key("cmd+z");
+  await browser.key("cmd+z");
+  expect(await both()).toEqual([`${text}\nñ`, `${text}\nñ`]);
+});
+
+test("a program gives the core as a module, says how it is seen and puts a text", async () => {
+  await browser.value(`WebAssembly.compileStreaming(fetch("/dist/rubric.wasm")).then((core) => start("", { core, marks: true, onChange: () => { window.changes = (window.changes ?? 0) + 1; } }))`);
+  await browser.type("ñ [[wh");
+  const changes = await browser.value("changes");
+  await browser.value('editor.replace(3, 7, "[[what]]")');
+  expect(await browser.value("changes")).toBe(changes + 1);
+  expect(await both()).toEqual(["ñ [[what]]", "ñ [[what]]"]);
+  expect((await note()).at).toEqual([11, 11]);
+  await browser.type(".");
+  await browser.key("cmd+z");
+  await browser.key("cmd+z");
+  expect(await note()).toEqual({ text: "ñ [[wh", at: [7, 7] });
+});
+
 test("nothing is marked as near when the note does not have the keys", async () => {
   await start("# one");
   expect(await seen()).toBe("# one");

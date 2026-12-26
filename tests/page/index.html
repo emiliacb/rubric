@@ -33,12 +33,12 @@
     const { rubric_insert } = core;
     core.rubric_insert = (note, at, size, ...rest) => rubric_insert(note, 0, size, ...rest);
   };
-  window.start = async (text) => {
+  window.start = async (text, options) => {
     window.editor?.close();
     const root = document.createElement("div");
     root.id = "note";
     document.querySelector("#note").replaceWith(root);
-    window.editor = await createEditor(root, { core: "/dist/rubric.wasm", text });
+    window.editor = await createEditor(root, { core: "/dist/rubric.wasm", text, ...options });
     window.note = window.editor.note;
     root.focus();  };
   await start("");

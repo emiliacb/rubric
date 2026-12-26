@@ -264,6 +264,28 @@ fn the_mouse_goes_past_the_marks_that_hide_at_an_end() {
 }
 
 #[test]
+fn the_marks_can_be_always_seen_and_a_text_put_in() {
+    let text = "# a **b**\n- [x] c";
+    let mut person = Person::new(text);
+    person.key("cmd+down");
+    person.write(" [[wh");
+    let written = person.note();
+    assert_eq!(person.seen(), "a b\n c [[wh");
+    person.window.state_mut().field.shows_marks = true;
+    person.window.step_frame().unwrap();
+    assert_eq!(person.seen(), format!("{text} [[wh"));
+    assert_eq!(person.note(), written);
+    person.window.update(|ui, tx| ui.field.replace(18, 22, "[[what]]", tx));
+    person.write(".");
+    assert_eq!(person.note(), (format!("{text} [[what]]."), 27, 27));
+    person.key("cmd+z");
+    person.key("cmd+z");
+    assert_eq!(person.note(), written);
+    person.window.state_mut().field.shows_marks = false;
+    assert_eq!(person.seen(), "a b\n c [[wh");
+}
+
+#[test]
 fn marks_wait_for_the_mouse_to_be_left() {
     let mut person = Person::new("x\none **two** three\n- [ ] four");
     let hidden = "x\none two three\n four";

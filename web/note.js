@@ -184,6 +184,9 @@ export class Note {
   insert(text) {
     return this.#act((core, id, out) => this.#with(text.toWellFormed(), (at, size) => core.rubric_insert(id, at, size, out, 5)));
   }
+  replace(from, to, text) {
+    return this.#act((core, id, out) => this.#with(text.toWellFormed(), (at, size) => core.rubric_replace(id, from, to, at, size, out, 5)));
+  }
   select(anchor, head) {
     return this.#act((core, id, out) => core.rubric_select(id, anchor, head, out, 5));
   }

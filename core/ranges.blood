@@ -95,7 +95,8 @@ pub fn Note.follow(mut n: Note, change: Change, finder: Finder) {
 /// How `count` lines look from `first` on, with the selection from `from` to `to`. If `from` is after `to` there is none.
 /// For each line it adds to `out` its style, how many parts it has, and the bytes and the style of each one.
 pub fn Note.look_into(n: Note, first: u64, count: u64, from: u64, to: u64, finder: Finder, mut out: Vec<u32>) {
-    let (low, high) = if from <= to { joined(n, from, to, finder) } else { (from, to) }
+    let is_part = from <= to && (from > 0 || to < n.text.len())
+    let (low, high) = if is_part { joined(n, from, to, finder) } else { (from, to) }
     let find = finder.find
     if first >= n.lines.len() { return }
     let start = start_of(n, first)

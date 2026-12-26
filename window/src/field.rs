@@ -11,6 +11,8 @@ const HEIGHT: f32 = 1.5;
 
 pub struct Field {
     pub note: Note,
+    /// The marks are always seen.
+    pub shows_marks: bool,
     /// The name of its element.
     key: &'static str,
     /// The names of the styles that the core gives, and what draws each one.
@@ -37,7 +39,7 @@ pub trait HasField: 'static {
 
 impl Field {
     pub fn new(key: &'static str, text: &str, styler: Styler) -> Self {
-        Self { note: Note::new(text), key, styles: styles(), styler, composed: String::new(), is_focused: false, held: None, pressed: 0, cursor: [0.0; 4], column: None }
+        Self { note: Note::new(text), shows_marks: false, key, styles: styles(), styler, composed: String::new(), is_focused: false, held: None, pressed: 0, cursor: [0.0; 4], column: None }
     }
 
     /// The text of a line as it is seen, without the marks that hide.
@@ -46,6 +48,9 @@ impl Field {
     }
 
     fn near(&self) -> Option<(usize, usize)> {
+        if self.shows_marks {
+            return Some((0, u32::MAX as usize));
+        }
         self.held.unwrap_or(self.is_focused.then_some((self.note.anchor, self.note.head)))
     }
 
@@ -84,6 +89,13 @@ impl Field {
         }
         self.changed(tx);
         true
+    }
+
+    /// Writes a text where the one between two bytes was, and leaves the cursor after it.
+    pub fn replace(&mut self, from: usize, to: usize, text: &str, tx: &mut Tx) {
+        self.composed.clear();
+        self.note.replace(from, to, text);
+        self.changed(tx);
     }
 
     fn changed(&mut self, tx: &mut Tx) {
