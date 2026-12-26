@@ -418,11 +418,15 @@ fn a_picture_is_seen_with_its_size_and_never_bigger_than_it_is() {
     let before = person.middle_of(2);
     person.press_at(60.0, 90.0, 1);
     person.picture("window-pictures-near.png");
-    assert!((2..=23).contains(&person.note().2));
+    assert_eq!(person.note().2, 2);
     // Its words are a line above it now.
     assert!((person.middle_of(2) - before - 27.0).abs() < 3.0);
     person.key("down");
-    assert!(person.note().2 > 23);
+    assert_eq!(person.note().2, 22);
+    for (key, head) in [("shift+up", 2), ("shift+down", 22), ("shift+up", 2), ("shift+up", 0), ("shift+down", 2), ("down", 22), ("up", 2)] {
+        person.key(key);
+        assert_eq!(person.note().2, head, "{key}");
+    }
     assert_eq!(person.note().0, text);
 }
 

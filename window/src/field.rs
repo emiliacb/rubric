@@ -33,7 +33,7 @@ pub struct Field {
     held: Option<Option<(usize, usize)>>,
     /// The byte where the mouse was pressed.
     pressed: usize,
-    /// The link that the mouse is pressing, and the byte at the left side of the mouse, to find it.
+    /// The link that the mouse is pressing, and the byte that the first of two questions to Rune found.
     link: Option<Link>,
     before: Option<usize>,
     /// How much room the lines have.
@@ -354,9 +354,19 @@ fn go_to_line<S: HasField>(field: &mut Field, down: bool, extend: bool, tx: &mut
     let x = field.column.unwrap_or(left);
     let step = field.theme.size / 2.0;
     let y = if down { top + height + step } else { top - step };
-    tx.text_at_in(field.key, x, y, true, move |state: &mut S, hit, tx| {
+    // The pictures below the words of a line have no words. If the first place is in them, the second is past them.
+    let line = field.note.place_of(field.note.head).0;
+    let with_pictures = if down { Some(line) } else { line.checked_sub(1) };
+    let pictures = with_pictures.map_or(Vec::new(), |line| field.pictures(line, &field.note.look(line, field.near())));
+    let height: f32 = pictures.iter().filter(|shown| !shown.is_away).map(|shown| field.draw_picture(&shown.picture).0[1]).sum();
+    tx.text_at_in(field.key, x, y, true, move |state: &mut S, hit, _| {
+        let found = hit.filter(|hit| (hit.rect()[1]..hit.rect()[1] + hit.rect()[3]).contains(&y));
+        state.field_mut().before = found.and_then(|hit| state.field().byte_of(hit.key()?, hit.offset()));
+    });
+    tx.text_at_in(field.key, x, if down { y + height } else { y - height }, true, move |state: &mut S, hit, tx| {
         let field = state.field_mut();
-        let found = hit.and_then(|hit| field.byte_of(hit.key()?, hit.offset()));
+        let next = hit.and_then(|hit| field.byte_of(hit.key()?, hit.offset()));
+        let found = field.before.or(next);
         let head = found.map_or(field.note.head, |head| field.past(head, if extend { field.note.anchor } else { head }));
         // Nothing is above the first line, nor below the last one: there it goes to the end.
         let is_last = if down { head <= field.note.head } else { head >= field.note.head };
