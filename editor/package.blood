@@ -1,0 +1,5 @@
+Package {
+    name: "editor"
+    deps: [Dep { name: "rubric" }]
+    ffi: Ffi { symbols: ["rubric_*"] }
+}

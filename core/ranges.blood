@@ -1,0 +1,152 @@
+/// The space where a plugin says how a line looks: what has a style, and what hides while the selection is away from it.
+namespace rubric
+
+/// Places are bytes of the line. The bits of `style` are of the plugin: the core only joins them.
+@derive(Copy) pub struct Range {
+    pub from: u64
+    pub to: u64
+    pub style: u32 = 0
+    pub hides: bool = false
+    /// Where the selection has to be for a range that hides to be seen. Its ends count too.
+    pub near_from: u64 = 0
+    pub near_to: u64 = 0
+}
+
+/// `style` is the one of all the line.
+pub struct Found { pub style: u32, pub ranges: Vec<Range> }
+
+/// What a plugin gives. Each line gets the number that the one before left, and the first one gets 0.
+@derive(Copy) pub struct Finder {
+    pub next: fn([u8], u32) -> u32
+    pub find: fn(str, u32) -> Found
+    /// Whether a line goes with the one before, so that what hides in them is seen together.
+    pub joins: fn([u8], u32) -> bool
+}
+
+@derive(Copy, Eq) priv struct Line { size: u64, state: u32 }
+
+/// The bit of a style that says that a part is hidden.
+pub const HIDDEN: u32 = 0x8000_0000
+
+/// A longer line is seen as it is written, so that a key never waits for it.
+priv const LONG: u64 = 10_000
+
+/// A line, and the byte where it starts.
+@derive(Copy) priv struct Place { line: u64, start: u64 }
+
+/// The line where a byte is. It is looked for from the last change, which is near what is seen.
+priv fn line_at(n: Note, at: u64) -> Place {
+    let p = n.changed
+    while p.start > at { p = before(n, p) }
+    while p.line + 1 < n.lines.len() && at > p.start + n.lines[p.line].size { p = after(n, p) }
+    p
+}
+
+priv fn start_of(n: Note, line: u64) -> u64 {
+    let p = n.changed
+    while p.line > line { p = before(n, p) }
+    while p.line < line { p = after(n, p) }
+    p.start
+}
+
+priv fn before(n: Note, p: Place) -> Place { Place { line: p.line - 1, start: p.start - n.lines[p.line - 1].size - 1 } }
+
+priv fn after(n: Note, p: Place) -> Place { Place { line: p.line + 1, start: p.start + n.lines[p.line].size + 1 } }
+
+/// Finds the lines again after a change in the text. It has to be called after each one.
+pub fn Note.follow(mut n: Note, change: Change, finder: Finder) {
+    if change.removed == 0 && change.added == 0 { return }
+    let top = line_at(n, change.at)
+    let bottom = line_at(n, change.at + change.removed)
+    let first = top.line
+    let start = top.start
+    let last = bottom.line
+    let end = bottom.start + n.lines[last].size + change.added - change.removed
+    let fresh: Vec<Line> = []
+    let from = start
+    while from <= end {
+        let to = std.bytes.find_byte(n.text.view_of(), from, end, '\n')
+        fresh.push(Line { size: to - from, state: 0 })
+        from = to + 1
+    }
+    fresh[0].state = n.lines[first].state
+    n.changed = top
+    let known = first + fresh.len()
+    if fresh.len() == last + 1 - first {
+        for i in 0..fresh.len() { n.lines[first + i] = fresh[i] }
+    } else {
+        let all: Vec<Line> = Vec.with_capacity(n.lines.len() + fresh.len())
+        for i in 0..first { all.push(n.lines[i]) }
+        all.append_copy(fresh)
+        for i in last + 1..n.lines.len() { all.push(n.lines[i]) }
+        n.lines = move all
+    }
+    let next = finder.next
+    let at = start
+    for i in first..n.lines.len() - 1 {
+        let size = n.lines[i].size
+        let state = next(n.text.view_range(at, at + size), n.lines[i].state)
+        if i + 1 >= known && n.lines[i + 1].state == state { break }
+        n.lines[i + 1].state = state
+        at += size + 1
+    }
+}
+
+/// How `count` lines look from `first` on, with the selection from `from` to `to`. If `from` is after `to` there is none.
+/// For each line it adds to `out` its style, how many parts it has, and the bytes and the style of each one.
+pub fn Note.look_into(n: Note, first: u64, count: u64, from: u64, to: u64, finder: Finder, mut out: Vec<u32>) {
+    let (low, high) = if from <= to { joined(n, from, to, finder) } else { (from, to) }
+    let find = finder.find
+    if first >= n.lines.len() { return }
+    let start = start_of(n, first)
+    for i in first..n.lines.len() {
+        if i >= first + count { break }
+        let line = n.lines[i]
+        let styles: Vec<u32> = Vec.filled(line.size, 0)
+        let text = if line.size > LONG { "" } else { n.text.to_str_range(start, start + line.size) ?? "" }
+        let found = find(text, line.state)
+        for range in found.ranges {
+            let is_near = low <= high && low <= start + range.near_to && high >= start + range.near_from
+            let style = if range.hides && !is_near { range.style | HIDDEN } else { range.style }
+            for at in range.from..range.to { styles[at] |= style }
+        }
+        push_parts(found.style, styles, mut out)
+        start += line.size + 1
+    }
+}
+
+priv fn push_parts(style: u32, styles: Vec<u32>, mut out: Vec<u32>) {
+    out.push(style)
+    let count_at = out.len()
+    out.push(0)
+    let from: u64 = 0
+    for at in 1..=styles.len() {
+        if at < styles.len() && styles[at] == styles[from] { continue }
+        out.push((at - from).to_u32())
+        out.push(styles[from])
+        out[count_at] += 1
+        from = at
+    }
+}
+
+/// The selection with all the lines that go together with the ones where it starts and ends.
+priv fn joined(n: Note, from: u64, to: u64, finder: Finder) -> (u64, u64) {
+    let low = from
+    let high = to
+    let p = line_at(n, from)
+    while p.line > 0 && is_joined(n, p, finder) {
+        p = before(n, p)
+        low = p.start
+    }
+    p = line_at(n, to)
+    while p.line + 1 < n.lines.len() && is_joined(n, after(n, p), finder) {
+        p = after(n, p)
+        high = p.start + n.lines[p.line].size
+    }
+    (low, high)
+}
+
+priv fn is_joined(n: Note, p: Place, finder: Finder) -> bool {
+    let joins = finder.joins
+    joins(n.text.view_range(p.start, p.start + n.lines[p.line].size), n.lines[p.line].state)
+}

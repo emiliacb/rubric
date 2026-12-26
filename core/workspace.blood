@@ -1,0 +1,2 @@
+// The core is checked and tested alone, also without the other folders.
+Workspace { members: ["."] }
