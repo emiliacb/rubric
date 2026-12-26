@@ -69,13 +69,11 @@ impl Person {
     }
 
     fn compose(&mut self, steps: &[Value]) {
-        let (last, before) = steps.split_last().unwrap();
-        for text in before.iter().filter_map(Value::as_str) {
-            self.window.runtime_mut().ime(Ime::Preedit(text.into(), Some((text.len(), text.len())), Vec::new()));
+        for (index, text) in steps.iter().filter_map(Value::as_str).enumerate() {
+            let stays = index == steps.len() - 1 && !text.is_empty();
+            self.window.runtime_mut().ime(if stays { Ime::Commit(text.into()) } else { Ime::Preedit(text.into(), Some((text.len(), text.len())), Vec::new()) });
             self.window.step_frame().unwrap();
         }
-        self.window.runtime_mut().ime(Ime::Commit(last.as_str().unwrap().into()));
-        self.window.step_frame().unwrap();
     }
 
     fn press_at(&mut self, x: f32, y: f32, clicks: u32) {
@@ -178,6 +176,14 @@ fn what_is_composed_is_seen_before_it_is_in_the_text() {
     person.window.step_frame().unwrap();
     assert!(person.note().0.ends_with("last "));
     person.picture("window-composed.png");
+}
+
+#[test]
+fn to_paste_without_a_text_changes_nothing() {
+    let mut person = Person::new("one");
+    person.key("cmd+a");
+    person.key("cmd+v");
+    assert_eq!(person.note(), ("one".into(), 0, 3));
 }
 
 #[test]

@@ -37,7 +37,13 @@ impl Field {
             return false;
         }
         match event {
-            Ime::Preedit(text, ..) => self.composed.clone_from(text),
+            Ime::Preedit(text, ..) => {
+                // What is selected goes away when it starts, as in a page.
+                if !text.is_empty() && !self.note.selected().is_empty() {
+                    self.note.insert("");
+                }
+                self.composed.clone_from(text);
+            }
             Ime::Commit(text) => {
                 self.composed.clear();
                 self.note.insert(text);
@@ -105,8 +111,10 @@ fn pressed<S: HasField>(state: &mut S, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Command('v') => {
             tx.read_clipboard(|state: &mut S, clipboard, tx| {
                 let field = state.field_mut();
-                field.note.insert(clipboard.text());
-                field.changed(tx);
+                if !clipboard.text().is_empty() {
+                    field.note.insert(clipboard.text());
+                    field.changed(tx);
+                }
             });
             return true;
         }
