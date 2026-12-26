@@ -16,6 +16,7 @@
   let core;
   let id;
   WebAssembly.Instance = function (module) {
+    window.module = module;
     core = { ...new Instance(module).exports };
     const { rubric_open } = core;
     core.rubric_open = (at, size) => (id = rubric_open(at, size));

@@ -1,5 +1,9 @@
 /// A note while it is open: its text, what is selected in it, and what can be undone. Every place is a number of bytes.
+/// A line break is one byte, also the one of Windows, so that no place is in the middle of one.
 namespace rubric
+
+/// What takes the place of "\r\n". No text in UTF-8 has it.
+priv const CRLF: u8 = 0xff
 
 pub struct Note {
     pub text: std.bytes.Bytes
@@ -27,7 +31,7 @@ priv struct Edit { at: u64, removed: std.bytes.Bytes, added: std.bytes.Bytes, an
 
 priv const UNDO_LIMIT: u64 = 1000
 
-/// Lines end with "\n", also the ones of a text that has "\r\n". It is `.None` if the text is not UTF-8.
+/// The text with one byte for each line break, or `.None` if it is not UTF-8.
 pub fn clean(text: [u8]) -> Option<std.bytes.Bytes> {
     if !std.bytes.is_valid_utf8(text) { return .None }
     let out = std.bytes.Bytes.with_capacity(text.len())
@@ -35,10 +39,41 @@ pub fn clean(text: [u8]) -> Option<std.bytes.Bytes> {
     while from < text.len() {
         let to = std.bytes.find_byte(text, from, text.len(), '\r')
         out.push_bytes(text[from..to])
-        if to < text.len() && (to + 1 == text.len() || text[to + 1] != '\n') { out.push_byte('\n') }
         from = to + 1
+        if from < text.len() && text[from] == '\n' {
+            out.push_byte(CRLF)
+            from += 1
+        } else if to < text.len() { out.push_byte('\r') }
     }
     .Some(out)
+}
+
+priv fn is_break(c: u8) -> bool { c == '\n' || c == '\r' || c == CRLF }
+
+/// Where the line of `from` ends, or `to` if it goes on.
+priv fn end_of_line(text: [u8], from: u64, to: u64) -> u64 {
+    let at = from
+    while at < to && !is_break(text[at]) { at += 1 }
+    at
+}
+
+priv fn start_of_line(text: [u8], from: u64) -> u64 {
+    let at = from
+    while at > 0 && !is_break(text[at - 1]) { at -= 1 }
+    at
+}
+
+/// A new line ends as the one where it is written, or as the one before if that is the last.
+priv fn with_breaks_of(n: Note, at: u64, added: std.bytes.Bytes) -> std.bytes.Bytes {
+    let out = copy_of(added.view_of())
+    let next = end_of_line(added.view_of(), 0, added.len())
+    if next == added.len() { return out }
+    let text = n.text.view_of()
+    let end = end_of_line(text, at, text.len())
+    let start = start_of_line(text, at)
+    let own = if end < text.len() { text[end] } else if start > 0 { text[start - 1] } else { '\n' }
+    for i in next..added.len() { if is_break(out.byte(i)) { out.set(i, own) } }
+    out
 }
 
 pub fn Note.new(move text: std.bytes.Bytes, finder: Finder) -> Note {
@@ -85,19 +120,20 @@ pub fn Note.replace(mut n: Note, from: u64, to: u64, added: std.bytes.Bytes, kin
     if from > to || !n.has(from) || !n.has(to) { return .None }
     let change = Change { at: from, removed: to - from, added: added.len() }
     if change.removed == 0 && change.added == 0 { return .Some(change) }
+    let written = with_breaks_of(n, from, added)
     let removed = copy_of(n.text.view_range(from, to))
     let last = n.past.len()
-    if kind is .Typed && n.kind is .Typed && removed.is_empty() && !starts_word(n.past[last - 1].added, added) {
-        n.past[last - 1].added.push_bytes(added.view_of())
+    if kind is .Typed && n.kind is .Typed && removed.is_empty() && !starts_word(n.past[last - 1].added, written) {
+        n.past[last - 1].added.push_bytes(written.view_of())
     } else if kind is .Erased && n.kind is .Erased {
         put(mut n.past[last - 1].removed, 0, 0, removed.view_of())
         n.past[last - 1].at = from
     } else {
         if n.past.len() == UNDO_LIMIT { let _ = n.past.try_remove(0) }
-        n.past.push(Edit { at: from, removed: move removed, added: copy_of(added.view_of()), anchor: n.anchor, head: n.head })
+        n.past.push(Edit { at: from, removed: move removed, added: copy_of(written.view_of()), anchor: n.anchor, head: n.head })
     }
     n.future.clear()
-    put(mut n.text, from, change.removed, added.view_of())
+    put(mut n.text, from, change.removed, written.view_of())
     n.anchor = from + change.added
     n.head = n.anchor
     n.kind = kind
@@ -115,7 +151,7 @@ priv fn starts_word(before: std.bytes.Bytes, added: std.bytes.Bytes) -> bool {
     !before.is_empty() && is_space(added.byte(0)) && !is_space(before.byte(before.len() - 1))
 }
 
-priv fn is_space(byte: u8) -> bool { byte == ' ' || byte == '\n' || byte == '\t' }
+priv fn is_space(byte: u8) -> bool { byte == ' ' || byte == '\t' || is_break(byte) }
 
 /// Whether the character that starts at `at` is of a word.
 priv fn is_word(text: std.bytes.Bytes, at: u64) -> bool {
@@ -128,9 +164,7 @@ pub fn Note.step(n: Note, at: u64, unit: Unit, forward: bool) -> u64 {
     let text = n.text.view_of()
     match unit {
         .All => if forward { text.len() } else { 0 }
-        .Line => if forward { std.bytes.find_byte(text, at, text.len(), '\n') } else {
-            match std.bytes.rfind_byte(text[..at], '\n') { .Some(i) => i + 1, .None => 0 }
-        }
+        .Line => if forward { end_of_line(text, at, text.len()) } else { start_of_line(text, at) }
         .Letter => letter(text, at, forward)
         .Word => {
             let inside = false
@@ -147,7 +181,16 @@ pub fn Note.step(n: Note, at: u64, unit: Unit, forward: bool) -> u64 {
 }
 
 priv fn letter(text: [u8], at: u64, forward: bool) -> u64 {
-    if forward { std.text.next_grapheme_bytes(text, at) } else { std.text.prev_grapheme_bytes(text, at) }
+    if forward {
+        let next = std.text.next_grapheme_bytes(text, at)
+        if at < text.len() && is_break(text[at]) { at + 1 } else { end_of_line(text, at, next) }
+    } else {
+        let before = std.text.prev_grapheme_bytes(text, at)
+        if at > 0 && is_break(text[at - 1]) { return at - 1 }
+        let start = at
+        while start > before && !is_break(text[start - 1]) { start -= 1 }
+        start
+    }
 }
 
 /// Moves the cursor. With `extend` the selection goes with it, and without it a letter only leaves the selection.

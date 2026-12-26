@@ -39,6 +39,8 @@ A press on a link calls `onLink` with its address as it is written, or with the 
 
 Enter goes on with a list or a quote, and ends it in an item without words. Shift+Enter only breaks the line.
 
+What is not changed keeps its bytes, also a line break that is `\r\n` or `\r`; a new one is as the one beside it. A place counts each line break as one byte, whatever it is.
+
 `core` can be a `WebAssembly.Module` too. With `height: auto; overflow: visible` the note is as high as its text, and what scrolls around it moves to keep the cursor seen. `scroll-padding` there says how much is covered, as by a header that stays.
 
 In a window, `Field::new("note", &text, markdown::style)`, as in `window/src/main.rs`. `field.shows_marks` and `field::replace` do the same there, and `HasField::text_changed` is called when the text is another one, `HasField::link_pressed` as `onLink`, and `HasField::focus_changed` when the field gets the keys or loses them. `field.theme` has the font, the size, the height of a line, the padding, and the colors for light and dark, which can change at any time. Inside a page of the app that scrolls, `field.scroller` is the key of what scrolls, and the field is as high as its text. The colors and the sizes of a page are variables of CSS, like `--rubric-accent` and `--markdown-heading-1`.

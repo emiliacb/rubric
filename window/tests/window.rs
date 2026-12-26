@@ -353,6 +353,22 @@ fn a_field_with_no_scroll_moves_the_page_around_it() {
 }
 
 #[test]
+fn the_line_breaks_that_are_not_touched_keep_their_bytes() {
+    let text = "- a\r\nb\rc\n\r\r\n\nñ\r\n";
+    let mut person = Person::new(text);
+    assert_eq!(person.note().0, text);
+    person.key("cmd+right");
+    person.key("enter");
+    assert_eq!(person.note(), ("- a\r\n- \r\nb\rc\n\r\r\n\nñ\r\n".into(), 6, 6));
+    person.key("cmd+z");
+    assert_eq!(person.note().0, text);
+    person.window.state_mut().field.note.select(2, 6);
+    assert_eq!(person.window.state_mut().field.note.selected_text(), "a\nb\n");
+    person.key("backspace");
+    assert_eq!(person.note().0, "- c\n\r\r\n\nñ\r\n");
+}
+
+#[test]
 fn the_app_knows_where_the_keys_go() {
     let mut person = Person::new("one");
     assert_eq!(person.window.state_mut().focus, [true]);

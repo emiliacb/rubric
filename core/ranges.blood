@@ -73,7 +73,7 @@ pub fn Note.follow(mut n: Note, change: Change, finder: Finder) {
     let fresh: Vec<Line> = []
     let from = start
     while from <= end {
-        let to = std.bytes.find_byte(n.text.view_of(), from, end, '\n')
+        let to = end_of_line(n.text.view_of(), from, end)
         fresh.push(Line { size: to - from, state: 0 })
         from = to + 1
     }
