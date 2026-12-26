@@ -12,10 +12,13 @@ unsafe extern "C" {
     fn rubric_erase(note: u64, unit: u32, forward: bool, out: *mut u32, places: usize) -> u32;
     fn rubric_undo(note: u64, out: *mut u32, places: usize) -> u32;
     fn rubric_redo(note: u64, out: *mut u32, places: usize) -> u32;
+    fn rubric_look(note: u64, first: u32, count: u32, from: u32, to: u32, out: *mut u32, room: usize) -> u32;
+    fn rubric_styles(out: *mut u8, room: usize) -> u32;
 }
 
 const LOST: u32 = 0;
 const DONE: u32 = 1;
+const HIDDEN: u32 = 1 << 31;
 
 #[derive(Clone, Copy)]
 #[repr(u32)]
@@ -30,6 +33,18 @@ pub struct Line {
     /// It stays the same while the line is there, whatever comes above it.
     pub id: u64,
     pub text: String,
+}
+
+/// How a line looks. A style has a bit for each of the names of `styles`.
+pub struct Look {
+    pub style: u32,
+    pub parts: Vec<Part>,
+}
+
+pub struct Part {
+    pub text: Range<usize>,
+    pub style: u32,
+    pub hides: bool,
 }
 
 pub struct Note {
@@ -71,6 +86,31 @@ impl Note {
 
     pub fn byte_of(&self, line: usize, at: usize) -> usize {
         self.lines[..line].iter().map(|line| line.text.len() + 1).sum::<usize>() + at
+    }
+
+    /// The marks that `near` touches are seen, and without it none is.
+    pub fn look(&self, line: usize, near: Option<(usize, usize)>) -> Look {
+        let (from, to) = near.map_or((1, 0), |(anchor, head)| (anchor.min(head), anchor.max(head)));
+        let mut numbers = vec![0; 64];
+        loop {
+            let size = unsafe { rubric_look(self.core, line as u32, 1, from as u32, to as u32, numbers.as_mut_ptr(), numbers.len()) } as usize;
+            if size == 0 {
+                // The core lost the note, which the next edit finds out.
+                return Look { style: 0, parts: vec![Part { text: 0..self.lines[line].text.len(), style: 0, hides: false }] };
+            }
+            if size <= numbers.len() {
+                numbers.truncate(size);
+                break;
+            }
+            numbers.resize(size, 0);
+        }
+        let mut at = 0;
+        let parts = numbers[2..].as_chunks().0.iter().map(|[size, style]| {
+            let from = at;
+            at += *size as usize;
+            Part { text: from..at, style: style & !HIDDEN, hides: style & HIDDEN != 0 }
+        });
+        Look { style: numbers[0], parts: parts.collect() }
     }
 
     pub fn insert(&mut self, text: &str) {
@@ -139,6 +179,13 @@ impl Drop for Note {
     fn drop(&mut self) {
         unsafe { rubric_close(self.core) };
     }
+}
+
+/// The names of the styles, from the lowest bit on.
+pub fn styles() -> Vec<String> {
+    let mut names = vec![0; unsafe { rubric_styles(std::ptr::null_mut(), 0) } as usize];
+    unsafe { rubric_styles(names.as_mut_ptr(), names.len()) };
+    String::from_utf8_lossy(&names).split(' ').map(str::to_string).collect()
 }
 
 fn open(text: &str) -> u64 {

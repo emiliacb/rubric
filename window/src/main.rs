@@ -1,5 +1,6 @@
 //! A window with a note, to try the field: `cargo run --release -- note.md`. It saves nothing.
 use rubric_window::field::{Field, HasField, view};
+use rubric_window::markdown;
 use rune::{App, AppSpec, Ime, Tx};
 
 struct Ui {
@@ -17,7 +18,7 @@ impl HasField for Ui {
 
 fn open() -> Ui {
     let text = std::env::args().nth(1).map_or_else(String::new, |path| std::fs::read_to_string(path).expect("the note cannot be read"));
-    Ui { field: Field::new("note", &text) }
+    Ui { field: Field::new("note", &text, markdown::style) }
 }
 
 fn main() {
