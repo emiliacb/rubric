@@ -2,11 +2,11 @@
 
 A Markdown editor that shows the text as it will look: the marks hide when the cursor leaves them. It is for a web page and for a desktop window drawn with [Rune](https://github.com/anomalyco/rune). Both share the core, in [Blood](https://github.com/anomalyco/blood), and the plugins.
 
-**Plain text can be written in a page and in a window. There is no Markdown yet, and no plugins.** Blood is pre-alpha, and Rubric is not for production.
+**Markdown can be written in a page and in a window: headings, bold, italics, strike, code, quotes, lists, tasks, rules and links. A link does not open yet, a task is not ticked with a press, and there are no other plugins.** Blood is pre-alpha, and Rubric is not for production.
 
 ## The core and the plugins
 
-The core edits plain text and names no plugin. It will have five spaces where a plugin goes in:
+The core edits plain text and names no plugin. It will have five spaces where a plugin goes in, and has the first one:
 
 | Space | What a plugin gives | Who uses it |
 |---|---|---|
@@ -18,7 +18,20 @@ The core edits plain text and names no plugin. It will have five spaces where a 
 
 A plugin is an address and a manifest in JSON, which says the spaces it fills, what starts it and its routes, like `GET /find?q=`. The core asks with one function that the app gives, `request(method, path, body)`, and gets JSON. It imports no plugin and runs no code of one, so a plugin can be in any language and is added with no build. It never draws and never depends on another one.
 
-Only `markdown` is compiled with the editor, as a part of its own that the core does not name, because it is asked at each key and the marks have to hide with no wait.
+Only `markdown` is compiled with the editor, as a part of its own that the core does not name, because it is asked at each key and the marks have to hide with no wait. It gets a line and answers what has a style and what hides. The core passes its tests without its folder.
+
+What Markdown does not do: emphasis over several lines, a heading underlined with `---`, code by its indentation, and HTML. A mark that shows makes its own line longer, so a line that was full can fold once more.
+
+## Use it
+
+In a page, with the styles `web/rubric.css` and `plugins/markdown/markdown.css`:
+
+```js
+import { createEditor } from "./web/rubric.js";
+const editor = await createEditor(element, { core: "/dist/rubric.wasm", text, onChange });
+```
+
+In a window, `Field::new("note", &text, markdown::style)`, as in `window/src/main.rs`. The colors and the sizes of a page are variables of CSS, like `--rubric-accent` and `--markdown-heading-1`.
 
 ## The tests
 
@@ -31,12 +44,13 @@ Only `markdown` is compiled with the editor, as a part of its own that the core 
 Each one arrives with its first file.
 
 - `core/`: the text, undo, movement and the spaces, in Blood
-- `plugins/`: the only one that is compiled with the editor, `markdown`
+- `plugins/`: the only one that is compiled with the editor, `markdown`, with how it is drawn in a page and in a window
+- `editor/`: joins both, and has the calls that a page and a window make
 - `web/`: the typing and the drawing in a page, in JavaScript
 - `window/`: the same in a desktop window, in Rust
 - `tests/`: the cases that both have to pass
 
-`tests/keys.json` has the keys that a person presses, and the text and the selection that they leave, in bytes.
+`tests/keys.json` has the keys that a person presses, and the text and the selection that they leave, in bytes. `seen` is the text without the marks that hide.
 
 `tests/previews/pages.json` has pages and the card that each one gives. `body` is the page, or `base64` when it is not UTF-8. `card` has only what the page says: nothing else may be shown.
 
