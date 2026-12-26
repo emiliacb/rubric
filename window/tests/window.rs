@@ -11,6 +11,7 @@ struct Ui {
     /// How many times the field said that its text changed.
     changes: usize,
     links: Vec<String>,
+    focus: Vec<bool>,
 }
 
 impl HasField for Ui {
@@ -23,6 +24,9 @@ impl HasField for Ui {
     fn text_changed(&mut self, _: &mut Tx) {
         self.changes += 1;
     }
+    fn focus_changed(&mut self, is_focused: bool, _: &mut Tx) {
+        self.focus.push(is_focused);
+    }
     fn link_pressed(&mut self, link: &str, _: &mut Tx) {
         self.links.push(link.into());
     }
@@ -31,7 +35,7 @@ impl HasField for Ui {
 /// Only the field, or a page that scrolls and has the field between other things.
 fn page(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     let field = view(ui, cx);
-    let Some(key) = ui.field.scroller else { return field };
+    let Some(key) = ui.field.scroller.clone() else { return field };
     rune::col().key(key).w_full().h_full().scroll(ScrollSpec::default()).child(rune::el().h(100.0)).child(field).child(rune::el().key("end").h(100.0))
 }
 
@@ -45,7 +49,7 @@ impl Person {
     }
 
     fn with(text: &str, dark: bool) -> Self {
-        let app = App::new(AppSpec::new("test", (800.0, 600.0), || Ui { field: Field::new("note", "", markdown::style), changes: 0, links: Vec::new() }, page)).on_ime(field::ime::<Ui>);
+        let app = App::new(AppSpec::new("test", (800.0, 600.0), || Ui { field: Field::new("note", "", markdown::style), changes: 0, links: Vec::new(), focus: Vec::new() }, page)).on_ime(field::ime::<Ui>);
         let mut window = HeadlessStepper::new(app, HeadlessStepperConfig { size: Some((800.0, 600.0)), scale: 2.0, dark, ..Default::default() }).unwrap();
         window.state_mut().field = Field::new("note", text, markdown::style);
         window.step_frame().unwrap();
@@ -328,7 +332,7 @@ fn a_field_with_no_scroll_moves_the_page_around_it() {
     let mut person = Person::new("");
     person.window.update(|ui, _| {
         ui.field = Field::new("note", &"some **words**\n".repeat(200), markdown::style);
-        ui.field.scroller = Some("page");
+        ui.field.scroller = Some("page".into());
     });
     person.window.step_frames(2).unwrap();
     assert_eq!(person.middle_of(0), 133.5);
@@ -349,10 +353,21 @@ fn a_field_with_no_scroll_moves_the_page_around_it() {
 }
 
 #[test]
+fn the_app_knows_where_the_keys_go() {
+    let mut person = Person::new("one");
+    assert_eq!(person.window.state_mut().focus, [true]);
+    person.window.update(|_, tx| tx.blur());
+    person.window.step_frames(2).unwrap();
+    assert_eq!(person.window.state_mut().focus, [true, false]);
+    person.press_at(300.0, 33.0, 1);
+    assert_eq!(person.window.state_mut().focus, [true, false, true]);
+}
+
+#[test]
 fn the_app_says_the_size_and_the_colors() {
     let mut person = Person::new("one\ntwo\n- [ ] three\n`four`");
-    let colors = |dark| Colors { back: rune::Color::srgb(0x0012_3456), ..Colors::new(dark) };
-    person.window.update(|ui, _| ui.field.theme = Theme { size: 14.0, height: 2.0, padding: 5.0, colors, ..Theme::default() });
+    let light = Colors { back: rune::Color::srgb(0x0012_3456), ..Colors::new(false) };
+    person.window.update(|ui, _| ui.field.theme = Theme { size: 14.0, height: 2.0, padding: 5.0, light, ..Theme::default() });
     person.window.step_frames(2).unwrap();
     assert_eq!([person.middle_of(0), person.middle_of(1), person.middle_of(2)], [19.0, 47.0, 75.0]);
     person.press_at(700.0, 47.0, 1);

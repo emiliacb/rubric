@@ -11,13 +11,14 @@ pub struct Theme {
     pub height: f32,
     /// The space around the text.
     pub padding: f32,
-    /// The colors when the system is dark, and when it is not.
-    pub colors: fn(bool) -> Colors,
+    /// The colors when the system is light, and when it is dark.
+    pub light: Colors,
+    pub dark: Colors,
 }
 
 impl Default for Theme {
     fn default() -> Self {
-        Self { font: Family::Sans, size: 18.0, height: 1.5, padding: 20.0, colors: Colors::new }
+        Self { font: Family::Sans, size: 18.0, height: 1.5, padding: 20.0, light: Colors::new(false), dark: Colors::new(true) }
     }
 }
 
