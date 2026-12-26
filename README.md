@@ -2,7 +2,7 @@
 
 A Markdown editor that shows the text as it will look: the marks hide when the cursor leaves them. It is for a web page and for a desktop window drawn with [Rune](https://github.com/anomalyco/rune). Both share the core, in [Blood](https://github.com/anomalyco/blood), and the plugins.
 
-**Only the text, the cursor and undo work, and nothing draws them yet.** Blood is pre-alpha, and Rubric is not for production.
+**Plain text can be written in a page. There is no Markdown yet, no window and no plugins.** Blood is pre-alpha, and Rubric is not for production.
 
 ## The core and the plugins
 
@@ -22,7 +22,7 @@ Only `markdown` is compiled with the editor, as a part of its own that the core 
 
 ## The tests
 
-`./test.sh` builds everything in `dist/` and runs all the tests. It needs [Blood](https://github.com/anomalyco/blood) 0.0.23.
+`./test.sh` builds everything in `dist/` and runs all the tests. It needs [Blood](https://github.com/anomalyco/blood) 0.0.23, its linker for WebAssembly (`lld`), [Bun](https://bun.sh) and Google Chrome.
 
 ## Folders
 
@@ -33,6 +33,8 @@ Each one arrives with its first file.
 - `web/`: the typing and the drawing in a page, in JavaScript
 - `window/`: the same in a desktop window, in Rust
 - `tests/`: the cases that both have to pass
+
+`tests/keys.json` has the keys that a person presses, and the text and the selection that they leave, in bytes.
 
 `tests/previews/pages.json` has pages and the card that each one gives. `body` is the page, or `base64` when it is not UTF-8. `card` has only what the page says: nothing else may be shown.
 
