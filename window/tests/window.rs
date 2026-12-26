@@ -248,6 +248,22 @@ fn the_other_lines_do_not_move_when_marks_show() {
 }
 
 #[test]
+fn the_mouse_goes_past_the_marks_that_hide_at_an_end() {
+    let mut person = Person::new("y\nx **b**\n**b** x");
+    person.press_at(400.0, 60.0, 1);
+    assert_eq!(person.note().2, 9);
+    person.press_at(100.0, 33.0, 1);
+    person.press_at(20.5, 87.0, 1);
+    assert_eq!(person.note().2, 10);
+    // The two sides of a letter are of its word.
+    for x in [37.0, 42.0] {
+        person.press_at(100.0, 33.0, 1);
+        person.press_at(x, 60.0, 2);
+        assert_eq!((person.note().1.min(person.note().2), person.note().1.max(person.note().2)), (6, 7), "{x}");
+    }
+}
+
+#[test]
 fn marks_wait_for_the_mouse_to_be_left() {
     let mut person = Person::new("x\none **two** three\n- [ ] four");
     let hidden = "x\none two three\n four";

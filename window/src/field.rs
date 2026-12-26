@@ -21,6 +21,8 @@ pub struct Field {
     is_focused: bool,
     /// The selection whose marks were seen when the mouse was pressed. They stay until it is left, so that what is under it does not move.
     held: Option<Option<(usize, usize)>>,
+    /// The byte where the mouse was pressed.
+    pressed: usize,
     /// Where the cursor was drawn, in the window.
     cursor: [f32; 4],
     /// The side where the up and down keys go, while no other key is pressed.
@@ -35,7 +37,7 @@ pub trait HasField: 'static {
 
 impl Field {
     pub fn new(key: &'static str, text: &str, styler: Styler) -> Self {
-        Self { note: Note::new(text), key, styles: styles(), styler, composed: String::new(), is_focused: false, held: None, cursor: [0.0; 4], column: None }
+        Self { note: Note::new(text), key, styles: styles(), styler, composed: String::new(), is_focused: false, held: None, pressed: 0, cursor: [0.0; 4], column: None }
     }
 
     /// The text of a line as it is seen, without the marks that hide.
@@ -119,6 +121,20 @@ impl Field {
             left -= piece.text.len();
         }
         Some(self.note.byte_of(line, byte))
+    }
+
+    /// The byte, or the end of its line on that side if only marks that hide are left there. What is selected inside of one line stays as it is, so that a bold word is selected without its marks.
+    fn past(&self, byte: usize, other: usize) -> usize {
+        let (line, at) = self.note.place_of(byte);
+        if byte != other && line == self.note.place_of(other).0 {
+            return byte;
+        }
+        let pieces = self.pieces(line, self.note.look(line, self.near()), self.note.place_of(self.note.head));
+        let mut seen = pieces.iter().filter(|piece| piece.size > 0 && (piece.is_drawn || self.sign_of(piece).is_some()));
+        let Some(first) = seen.next() else { return byte };
+        let last = seen.next_back().unwrap_or(first);
+        let at = if at <= first.from { 0 } else if at >= last.from + last.size { self.note.lines[line].text.len() } else { at };
+        self.note.byte_of(line, at)
     }
 
     /// What is drawn in the place of a part that hides.
@@ -221,7 +237,7 @@ fn go_to_line<S: HasField>(field: &mut Field, down: bool, extend: bool, tx: &mut
     tx.text_at_in(field.key, x, y, true, move |state: &mut S, hit, tx| {
         let field = state.field_mut();
         let found = hit.and_then(|hit| field.byte_of(hit.key()?, hit.offset()));
-        let head = found.unwrap_or(field.note.head);
+        let head = found.map_or(field.note.head, |head| field.past(head, if extend { field.note.anchor } else { head }));
         // Nothing is above the first line, nor below the last one: there it goes to the end.
         let is_last = if down { head <= field.note.head } else { head >= field.note.head };
         if is_last {
@@ -241,7 +257,7 @@ fn dragged<S: HasField>(state: &mut S, drag: &mut Drag, tx: &mut Tx) {
         return;
     }
     let (is_down, clicks) = (drag.phase == Phase::Down, drag.clicks);
-    let extend = !is_down || drag.press_mods.shift;
+    let extends = drag.press_mods.shift;
     if is_down {
         field.held = Some(field.near());
         tx.focus(field.key, false);
@@ -251,15 +267,25 @@ fn dragged<S: HasField>(state: &mut S, drag: &mut Drag, tx: &mut Tx) {
     let [x, y] = drag.window_point();
     tx.text_at_in(field.key, x, y, true, move |state: &mut S, hit, tx| {
         let field = state.field_mut();
-        // The first press can show marks, which move the word that the second one is for.
-        let hit = if clicks > 1 { Some(field.note.head) } else { hit.and_then(|hit| field.byte_of(hit.key()?, hit.offset())) };
-        let Some(head) = hit else { return };
-        field.note.select(if extend { field.note.anchor } else { head }, head);
         if is_down && clicks > 1 {
+            // The first press can show marks, which move the word that this one is for.
+            field.note.select(field.pressed, field.pressed);
             let unit = if clicks == 2 { Unit::Word } else { Unit::Line };
-            field.note.move_by(unit, true, false);
-            field.note.move_by(unit, false, true);
+            let text = field.note.text();
+            let (before, after) = text.split_at(field.pressed);
+            let is_word = |letter: char| letter.is_alphanumeric() || letter == '_';
+            let is_at_end = before.ends_with(is_word) && !after.starts_with(is_word);
+            field.note.move_by(unit, !is_at_end, false);
+            field.note.move_by(unit, is_at_end, true);
+            field.changed(tx);
+            return;
         }
+        let Some(head) = hit.and_then(|hit| field.byte_of(hit.key()?, hit.offset())) else { return };
+        if is_down {
+            field.pressed = head;
+        }
+        let anchor = if extends { field.note.anchor } else { field.pressed };
+        field.note.select(field.past(anchor, head), field.past(head, anchor));
         field.changed(tx);
     });
 }

@@ -41,5 +41,9 @@
   {"name":"what is composed in an empty note after it was left","do":[{"compose":["´",""]},{"key":"alt+left"},{"compose":["´",""]},{"compose":["´","é"]}],"text":"é","at":[2,2]},
   {"name":"what is composed in an empty line between others","do":[{"type":"a\n\nb"},{"key":"cmd+left"},{"key":"left"},{"compose":["´",""]},{"compose":["´","é"]},{"type":"."}],"text":"a\né.\nb","at":[5,5]},
   {"name":"what is composed and left does not cut what is undone","do":[{"type":"ab"},{"compose":["´",""]},{"type":"cd"},{"key":"cmd+z"}],"text":"","at":[0,0]},
-  {"name":"what is composed in the place of a line break","do":[{"type":"a\nb"},{"key":"left"},{"key":"shift+left"},{"compose":["´",""]},{"compose":["´","é"]}],"text":"aéb","at":[3,3]}
+  {"name":"what is composed in the place of a line break","do":[{"type":"a\nb"},{"key":"left"},{"key":"shift+left"},{"compose":["´",""]},{"compose":["´","é"]}],"text":"aéb","at":[3,3]},
+  {"name":"down goes past the marks that hide at the end","do":[{"type":"x **b**"},{"key":"cmd+left"},{"key":"down"},{"type":"Z"}],"text":"x **b**Z","at":[8,8]},
+  {"name":"up goes past the marks that hide at the start","do":[{"type":"**b** x"},{"key":"up"},{"type":"Z"}],"text":"Z**b** x","at":[1,1]},
+  {"name":"a longer line goes past the marks at the end of the one above","do":[{"type":"x **b**\na long line"},{"key":"up"},{"type":"Z"}],"text":"x **b**Z\na long line","at":[8,8]},
+  {"name":"the start of a line goes past the marks at the start of the one above","do":[{"type":"**b** x\ny"},{"key":"cmd+left"},{"key":"up"},{"type":"Z"}],"text":"Z**b** x\ny","at":[1,1]}
 ]
