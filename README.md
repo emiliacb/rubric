@@ -2,21 +2,27 @@
 
 A Markdown editor that shows the text as it will look: the marks hide when the cursor leaves them. It is for a web page and for a desktop window drawn with [Rune](https://github.com/anomalyco/rune). Both share the core, in [Blood](https://github.com/anomalyco/blood), and the plugins.
 
-**Nothing works yet.** Here are only the first cases of its tests. Blood is pre-alpha, and Rubric is not for production.
+**Only the text, the cursor and undo work, and nothing draws them yet.** Blood is pre-alpha, and Rubric is not for production.
 
 ## The core and the plugins
 
-The core edits plain text and names no plugin. It has five spaces where a plugin goes in:
+The core edits plain text and names no plugin. It will have five spaces where a plugin goes in:
 
 | Space | What a plugin gives | Who uses it |
 |---|---|---|
 | Ranges | what has a style, what hides, what is a link or a picture | `markdown` |
 | Complete | the options for what is being written | `links` |
 | Card | a title, a text, a picture, a video | `previews`, `pictures` |
-| Ask | a question for the app, which answers later | `links`, `previews`, `pictures` |
+| Ask | a question, answered later | `links`, `previews`, `pictures` |
 | Command | an action, and its key | `markdown`, `previews`, `pictures` |
 
-`links`, `previews` and `pictures` are folders in JavaScript that are loaded while the app is open. `markdown` is compiled, so the marks hide with no delay. A plugin never draws and never depends on another one, and what can be linked is what the app says. It can do all that the app can, so install only what you trust.
+A plugin is an address and a manifest in JSON, which says the spaces it fills, what starts it and its routes, like `GET /find?q=`. The core asks with one function that the app gives, `request(method, path, body)`, and gets JSON. It imports no plugin and runs no code of one, so a plugin can be in any language and is added with no build. It never draws and never depends on another one.
+
+Only `markdown` is compiled with the editor, as a part of its own that the core does not name, because it is asked at each key and the marks have to hide with no wait.
+
+## The tests
+
+`./test.sh` builds everything in `dist/` and runs all the tests. It needs [Blood](https://github.com/anomalyco/blood) 0.0.23.
 
 ## Folders
 
