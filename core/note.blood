@@ -10,6 +10,9 @@ pub struct Note {
     future: Vec<Edit>
     /// What the last edit was, if the next one of its kind is undone with it.
     kind: Kind
+    lines: Vec<Line>
+    /// The first line of the last change.
+    changed: Place
 }
 
 @derive(Copy) pub enum Kind { Typed, Erased, Other }
@@ -38,8 +41,11 @@ pub fn clean(text: [u8]) -> Option<std.bytes.Bytes> {
     .Some(out)
 }
 
-pub fn Note.new(move text: std.bytes.Bytes) -> Note {
-    Note { text: move text, anchor: 0, head: 0, past: [], future: [], kind: .Other }
+pub fn Note.new(move text: std.bytes.Bytes, finder: Finder) -> Note {
+    let added = text.len()
+    let n = Note { text: move text, anchor: 0, head: 0, past: [], future: [], kind: .Other, lines: [Line { size: 0, state: 0 }], changed: Place { line: 0, start: 0 } }
+    n.follow(Change { at: 0, removed: 0, added }, finder)
+    n
 }
 
 pub fn Note.start(n: Note) -> u64 { if n.anchor < n.head { n.anchor } else { n.head } }

@@ -5,11 +5,18 @@ namespace editor
 const DONE: u32 = 1
 const REFUSED: u32 = 2
 
+/// No line has a style yet.
+priv fn finder() -> rubric.Finder { rubric.Finder { next: next, find: find } }
+
+priv fn next(_line: [u8], _state: u32) -> u32 { 0 }
+
+priv fn find(_line: str, _state: u32) -> rubric.Found { rubric.Found { style: 0, ranges: [] } }
+
 /// Answers 0 if the text is not UTF-8.
 @export("rubric_open")
 pub fn open(text: [u8]) -> u64 {
     let .Some(cleaned) = rubric.clean(text) else { return 0 }
-    std.hot.box_new_shared(rubric.Note.new(move cleaned))
+    std.hot.box_new_shared(rubric.Note.new(move cleaned, finder()))
 }
 
 @export("rubric_close")
@@ -37,6 +44,7 @@ priv fn act(note: u64, mut out: [u32], f: |mut rubric.Note| -> Option<rubric.Cha
     if out.len < 5 { return REFUSED }
     let .Some(n) = std.hot.try_box_take<rubric.Note>(note) else { return 0 }
     let done = f(mut n)
+    if done is .Some(change) { n.follow(change, finder()) }
     out[3] = n.anchor.to_u32()
     out[4] = n.head.to_u32()
     let _ = std.hot.try_box_put<rubric.Note>(note, move n)

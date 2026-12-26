@@ -1,12 +1,11 @@
 namespace rubric
 
 /// What a person sees as one letter each, and whether it is of a word.
-const LETTERS: [(str, bool); 12] = [
+const LETTERS: [(str, bool); 13] = [
     ("a", true), ("Z", true), ("7", true), ("_", true), ("ñ", true), ("e\u{301}", true), ("語", true),
-    (" ", false), (".", false), ("\n", false), ("👩‍👩‍👧", false), ("🇦🇷", false),
+    (" ", false), (".", false), ("\n", false), ("👩‍👩‍👧", false), ("🇦🇷", false), ("%", false),
 ]
 const LINE: u64 = 9
-
 const UNITS: [Unit; 4] = [.Letter, .Word, .Line, .All]
 
 /// A note without anything clever: a list of letters, and places that count them.
@@ -59,13 +58,55 @@ fn now(n: Note) -> str {
 
 fn bytes(s: str) -> std.bytes.Bytes { clean(s) ?? std.bytes.Bytes.new() }
 
-fn note(s: str) -> Note { Note.new(bytes(s)) }
+/// A plugin made up for the tests: lines with only "%" open and close a block, and what is in "()" has a style and hides its marks.
+fn blocks() -> Finder { Finder { next: block_after, find: block_in } }
+
+fn block_after(line: [u8], state: u32) -> u32 { if line.len == 1 && line[0] == '%' { 1 - state } else { state } }
+
+fn block_in(line: str, state: u32) -> Found {
+    if line == "%" { return Found { style: 4, ranges: [Range { from: 0, to: 1, hides: true, near_from: 0, near_to: 1 }] } }
+    let from = std.bytes.find_byte(line, 0, line.len, '(')
+    let to = std.bytes.find_byte(line, from, line.len, ')')
+    if state == 1 || to == line.len { return Found { style: state * 4, ranges: [] } }
+    let ranges: Vec<Range> = [Range { from, to: to + 1, style: 1 }]
+    for at in [from, to] { ranges.push(Range { from: at, to: at + 1, style: 2, hides: true, near_from: from, near_to: to + 1 }) }
+    Found { style: 0, ranges: move ranges }
+}
+
+fn note(s: str) -> Note { Note.new(bytes(s), blocks()) }
+
+/// Each line as "style: ", what hides in "<>", and the style after what has one.
+fn seen(n: Note, first: u64, lines: u64, from: u64, to: u64) -> str {
+    let numbers: Vec<u32> = []
+    n.look(first, lines, from, to, blocks(), mut numbers)
+    let text = n.text.to_str() ?? ""
+    let out = ""
+    let at = 0u64
+    for i in 0..first { at += n.lines[i].size + 1 }
+    let i = 0u64
+    while i < numbers.len() {
+        out.push("${numbers[i]}:")
+        let count = numbers[i + 1].to_u64()
+        i += 2
+        for _ in 0..count {
+            let size = numbers[i].to_u64()
+            let style = numbers[i + 1]
+            let part = text[at..at + size]
+            out.push(if style & HIDDEN != 0 { "<$part>" } else if style == 0 { part } else { "$part${style}" })
+            at += size
+            i += 2
+        }
+        at += 1
+        out.push("\n")
+    }
+    out
+}
 
 test "random edits do the same as a naive note" (seed: u64) {
     let r = std.rand.seeded(seed)
-    let n = Note.new(std.bytes.Bytes.new())
+    let n = note("")
     let naive = Naive { letters: [], anchor: 0, head: 0 }
-    let seen: Vec<str> = [now(n)]
+    let states: Vec<str> = [now(n)]
     for _ in 0..400 {
         let unit = r.below(4)
         let forward = r.below(2) == 0
@@ -84,7 +125,7 @@ test "random edits do the same as a naive note" (seed: u64) {
                 if !extend { naive.anchor = naive.head }
             }
             3 | 4 => {
-                let _ = n.erase(UNITS[unit], forward)
+                if n.erase(UNITS[unit], forward) is .Some(change) { n.follow(change, blocks()) }
                 let other = if low != high { naive.anchor } else { naive.step(unit, forward) }
                 if other == naive.head { other = naive.step(0, forward) }
                 if other < naive.head { naive.replace(other, naive.head, []) } else { naive.replace(naive.head, other, []) }
@@ -96,18 +137,22 @@ test "random edits do the same as a naive note" (seed: u64) {
                 let .Some(change) = n.insert(bytes(written)) else { return }
                 assert change.at == naive.bytes(low)
                 assert change.added == written.len
+                n.follow(change, blocks())
                 naive.replace(low, high, added)
             }
         }
         assert same(n, naive)
-        seen.push(now(n))
+        assert n.lines == note(naive.text()).lines
+        states.push(now(n))
     }
     let last = n.text.to_str()?
-    let i = seen.len()
+    let i = states.len()
     while n.past.len() > 0 {
-        let _ = n.undo()
+        let change = n.undo()
+        n.follow(change, blocks())
+        assert n.lines == note(n.text.to_str()?).lines
         let state = now(n)
-        while i > 0 && seen[i - 1] != state { i -= 1 }
+        while i > 0 && states[i - 1] != state { i -= 1 }
         assert i > 0
     }
     assert n.text.is_empty()
@@ -158,4 +203,29 @@ test "undo keeps the last thousand edits" {
     }
     while n.past.len() > 0 { let _ = n.undo() }
     assert n.text.len() == 100
+}
+
+test "a mark is seen while the selection touches what it marks" {
+    let n = note("a (b) c\nd")
+    for (from, to) in [(0u64, 2u64), (4, 4), (5, 5), (0, 9)] { assert seen(n, 0, 1, from, to) == "0:a (3b1)3 c\n" }
+    for (from, to) in [(0u64, 1u64), (6, 9), (1, 0)] { assert seen(n, 0, 1, from, to) == "0:a <(>b1<)> c\n" }
+    assert seen(n, 1, 9, 0, 0) == "0:d\n"
+}
+
+test "the marks of lines that go together are seen together" {
+    let n = note("a\n%\n(b)\nc\n%\nd")
+    for at in [2u64, 5, 9, 11] { assert seen(n, 1, 4, at, at) == "4:%\n4:(b)\n4:c\n4:%\n" }
+    for at in [1u64, 12] { assert seen(n, 1, 4, at, at) == "4:<%>\n4:(b)\n4:c\n4:<%>\n" }
+    assert n.select(2, 3)
+    let .Some(change) = n.insert(bytes("")) else { return }
+    n.follow(change, blocks())
+    assert seen(n, 1, 9, 0, 0) == "0:\n0:<(>b1<)>\n0:c\n4:<%>\n4:d\n"
+}
+
+test "a very long line is seen as it is written" {
+    let text = "(a)"
+    for _ in 0..LONG { text.push("b") }
+    let numbers: Vec<u32> = []
+    note(text).look(0, 1, 0, 0, blocks(), mut numbers)
+    assert numbers == [0, 1, text.len.to_u32(), 0]
 }
