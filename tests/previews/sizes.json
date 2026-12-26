@@ -1,0 +1,19 @@
+{
+  "card": [240,126],
+  "note": [640,480],
+  "pictures": [
+    {"file":"16-9.png","is":[1280,720],"card":[224,126],"note":[640,360]},
+    {"file":"1-1.png","is":[1000,1000],"card":[126,126],"note":[480,480]},
+    {"file":"9-16.png","is":[720,1280],"card":[71,126],"note":[270,480]},
+    {"file":"191-100.png","is":[1200,628],"card":[240,126],"note":[640,335]},
+    {"file":"wide.png","is":[2000,100],"card":[240,12],"note":[640,32]},
+    {"file":"tall.png","is":[100,2000],"card":[6,126],"note":[24,480]},
+    {"file":"dot.png","is":[1,1],"card":[1,1],"note":[1,1]},
+    {"file":"letters.svg","is":[120,63],"card":[120,63],"note":[120,63]},
+    {"file":"script.svg","is":[120,63],"card":[120,63],"note":[120,63]},
+    {"file":"moving.gif","is":[64,64],"card":[64,64],"note":[64,64]},
+    {"file":"still.avif","is":[64,64],"card":[64,64],"note":[64,64]},
+    {"file":"still.webp","is":[64,64],"card":[64,64],"note":[64,64]},
+    {"file":"huge.png","is":[10000,10000],"refused":"more than 40 million pixels"}
+  ]
+}
