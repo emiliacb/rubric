@@ -4,10 +4,13 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use rune::text::TextHighlight;
-use rune::{Cx, Drag, El, GrowthSpec, Ime, InlineAlign, InlineBox, Key, KeyEvent, Phase, ScrollSpec, Span, TextDecoration, TextHit, TextStyle, Tx};
+use rune::{Cx, Drag, El, GrowthSpec, Ime, InlineAlign, InlineBox, Key, KeyEvent, Phase, ScrollSpec, Span, SurfaceFit, TextDecoration, TextHit, TextStyle, Tx};
 
 use crate::note::{Link, Look, Note, Unit, styles};
 use crate::style::{Colors, Sign, Style, Styler, Theme};
+
+/// Answers what is drawn for an address.
+pub type Pictures = Box<dyn Fn(&str) -> Option<Picture>>;
 
 pub struct Field {
     pub note: Note,
@@ -16,6 +19,8 @@ pub struct Field {
     pub theme: Theme,
     /// The key of the element of the app that scrolls, if the field is as high as its text. Without it the field fills its place, and scrolls.
     pub scroller: Option<String>,
+    /// What is drawn for the address of a picture. It is seen as a link if there is none, or if it could not be read.
+    pub picture: Pictures,
     /// The name of its element.
     key: &'static str,
     /// The names of the styles that the core gives, and what draws each one.
@@ -31,10 +36,27 @@ pub struct Field {
     /// The link that the mouse is pressing, and the byte at the left side of the mouse, to find it.
     link: Option<Link>,
     before: Option<usize>,
+    /// How much room the lines have.
+    width: f32,
     /// Where the cursor was drawn, in the window.
     cursor: [f32; 4],
     /// The side where the up and down keys go, while no other key is pressed.
     column: Option<f32>,
+}
+
+/// Its place is kept by its size, in points. Without one it is the one of the image, or a place of 16 by 9 until that is known.
+pub struct Picture {
+    pub image: rune::Image,
+    pub size: Option<[f32; 2]>,
+}
+
+/// A picture of a line, and the bytes of the line where it is written.
+struct Shown {
+    from: usize,
+    to: usize,
+    picture: Picture,
+    /// Its words hide, as the marks do.
+    is_away: bool,
 }
 
 /// How a handler finds the field in what the app has.
@@ -76,7 +98,7 @@ pub fn replace<S: HasField>(state: &mut S, from: usize, to: usize, text: &str, t
 
 impl Field {
     pub fn new(key: &'static str, text: &str, styler: Styler) -> Self {
-        Self { note: Note::new(text), shows_marks: false, theme: Theme::default(), scroller: None, key, styles: styles(), styler, composed: String::new(), is_focused: false, held: None, pressed: 0, link: None, before: None, cursor: [0.0; 4], column: None }
+        Self { note: Note::new(text), shows_marks: false, theme: Theme::default(), scroller: None, picture: Box::new(|_| None), key, styles: styles(), styler, composed: String::new(), is_focused: false, held: None, pressed: 0, link: None, before: None, width: 0.0, cursor: [0.0; 4], column: None }
     }
 
     /// The text of a line as it is seen, without the marks that hide.
@@ -194,11 +216,52 @@ impl Field {
         style.is_gap && piece.hides
     }
 
+    /// In a table they are seen as links.
+    fn pictures(&self, line: usize, look: &Look) -> Vec<Shown> {
+        let is = |bits: u32, has: fn(&Style) -> bool| {
+            let mut style = Style::default();
+            self.change(bits, &Colors::new(false), &mut style);
+            has(&style)
+        };
+        let mut pictures = Vec::new();
+        if look.parts.iter().all(|part| !is(part.style, |style| style.is_picture)) || is(look.style, |style| style.is_row) {
+            return pictures;
+        }
+        let start = self.note.byte_of(line, 0);
+        let mut next = 0;
+        for part in look.parts.iter().filter(|part| is(part.style, |style| style.is_picture)) {
+            next = next.max(part.text.start);
+            // Two that follow each other can share a part.
+            while next < part.text.end {
+                let Some(link) = self.note.link_at(start + next + 1).filter(|link| link.range.end > start + next) else { break };
+                next = link.range.end - start;
+                if let Some(picture) = (self.picture)(&link.target).filter(|picture| picture.image.error().is_none()) {
+                    let is_away = !self.near().is_some_and(|(anchor, head)| anchor.min(head) <= link.range.end && anchor.max(head) >= link.range.start);
+                    pictures.push(Shown { from: link.range.start - start, to: next, picture, is_away });
+                }
+            }
+        }
+        pictures
+    }
+
+    /// It is whole in the width of the note and in the height that the theme says, and never bigger than it is.
+    fn draw_picture(&self, picture: &Picture) -> ([f32; 2], El) {
+        let room = [if self.width > 0.0 { self.width } else { f32::INFINITY }, self.theme.picture_height];
+        let size = picture.size.or_else(|| picture.image.intrinsic_size()).unwrap_or([room[1] * 16.0 / 9.0, room[1]]);
+        let scale = (room[0] / size[0]).min(room[1] / size[1]).min(1.0);
+        let size = size.map(|side| side * scale);
+        (size, rune::el().size(size[0], size[1]).pixels_fit(picture.image.pixels(), SurfaceFit::Fit))
+    }
+
     /// What a line is made of, with what is composed in its place.
     fn pieces(&self, line: usize, look: Look, (cursor, at): (usize, usize)) -> Vec<Piece<'_>> {
         let text = &self.note.lines[line].text;
-        let parts = look.parts;
-        let is_blank = !parts.is_empty() && parts.iter().all(|part| part.hides);
+        let pictures = self.pictures(line, &look);
+        let mut parts = look.parts;
+        for part in &mut parts {
+            part.hides |= pictures.iter().any(|shown| shown.is_away && shown.from <= part.text.start && part.text.end <= shown.to);
+        }
+        let is_blank = !parts.is_empty() && pictures.is_empty() && parts.iter().all(|part| part.hides);
         let mut pieces: Vec<Piece> = parts.into_iter().map(|part| Piece { text: &text[part.text.clone()], from: part.text.start, size: part.text.len(), style: part.style, hides: part.hides, is_drawn: !part.hides || is_blank }).collect();
         if self.composed.is_empty() || cursor != line {
             return pieces;
@@ -526,6 +589,7 @@ fn line<S: HasField>(field: &Field, index: usize, places: &Places, colors: &Colo
     let note = &field.note;
     let look = note.look(index, field.near());
     let whole = field.style_of(&look, colors);
+    let pictures = field.pictures(index, &look);
     let theme = field.theme;
     let size = theme.size * whole.size;
     let height = (size * theme.height).round();
@@ -533,7 +597,7 @@ fn line<S: HasField>(field: &Field, index: usize, places: &Places, colors: &Colo
     if pieces.iter().any(|piece| field.is_gap(piece)) {
         return row(field, index, &pieces, &whole, places, colors);
     }
-    let is_blank = !pieces.is_empty() && pieces.iter().all(|piece| piece.hides);
+    let is_blank = !pieces.is_empty() && pictures.is_empty() && pieces.iter().all(|piece| piece.hides);
     let mut words = words(field, &pieces, &whole, index, places, colors);
     let (signs, cursor) = (std::mem::take(&mut words.signs), words.cursor);
 
@@ -545,6 +609,12 @@ fn line<S: HasField>(field: &Field, index: usize, places: &Places, colors: &Colo
     for (at, sign) in signs {
         let (width, drawn) = draw_sign(sign, theme.size, colors);
         line = line.inline(at, InlineBox::new(width, theme.size).align(InlineAlign::TextCenter), drawn);
+    }
+    let (away, near): (Vec<_>, Vec<_>) = pictures.iter().partition(|shown| shown.is_away);
+    for shown in away {
+        let at = pieces.iter().filter(|piece| piece.is_drawn && piece.from < shown.from).map(|piece| piece.text.len()).sum();
+        let ([width, height], drawn) = field.draw_picture(&shown.picture);
+        line = line.inline(at, InlineBox::new(width, height).align(InlineAlign::TextTop), drawn);
     }
     if shows_cursor {
         // It is as high as its line, so that this is seen whole. In small letters that would make the line higher.
@@ -565,7 +635,7 @@ fn line<S: HasField>(field: &Field, index: usize, places: &Places, colors: &Colo
         let across = rune::el().h(1.0).fill(colors.line).pin(Some(0.0), Some(height / 2.0), Some(0.0), None);
         return rune::col().w_full().child(line).child(across);
     }
-    line
+    if near.is_empty() { line } else { rune::col().w_full().child(line).children(near.iter().map(|shown| field.draw_picture(&shown.picture).1)) }
 }
 
 /// How wide a sign is, and what it draws.
@@ -586,7 +656,7 @@ pub fn view<S: HasField>(state: &S, cx: &mut Cx<S>) -> El {
     let colors = if cx.system_dark() { theme.dark } else { theme.light };
     let note = &field.note;
     let places = Places { cursor: note.place_of(note.head), from: note.place_of(note.selected().start), to: note.place_of(note.selected().end), columns: RefCell::default() };
-    let rows = rune::col().key("lines").w_full().growth(GrowthSpec::default()).virtual_rows(
+    let rows = rune::col().key("lines").w_full().on_layout(|state: &mut S, [_, _, width, _]| state.field_mut().width = width).growth(GrowthSpec::default()).virtual_rows(
         note.lines.len(),
         theme.size * theme.height,
         |state: &S, index| state.field().note.lines[index].id.to_string().into(),

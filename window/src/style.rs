@@ -11,6 +11,8 @@ pub struct Theme {
     pub height: f32,
     /// The space around the text.
     pub padding: f32,
+    /// The highest that a picture can be.
+    pub picture_height: f32,
     /// The colors when the system is light, and when it is dark.
     pub light: Colors,
     pub dark: Colors,
@@ -18,7 +20,7 @@ pub struct Theme {
 
 impl Default for Theme {
     fn default() -> Self {
-        Self { font: Family::Sans, size: 18.0, height: 1.5, padding: 20.0, light: Colors::new(false), dark: Colors::new(true) }
+        Self { font: Family::Sans, size: 18.0, height: 1.5, padding: 20.0, picture_height: 480.0, light: Colors::new(false), dark: Colors::new(true) }
     }
 }
 
@@ -64,11 +66,12 @@ pub struct Style {
     /// A line of a table, and what is between two cells of it.
     pub is_row: bool,
     pub is_gap: bool,
+    pub is_picture: bool,
 }
 
 impl Default for Style {
     fn default() -> Self {
-        Self { size: 1.0, weight: 400.0, is_italic: false, is_mono: false, is_struck: false, color: None, fill: None, sign: None, has_bar: false, is_rule: false, is_row: false, is_gap: false }
+        Self { size: 1.0, weight: 400.0, is_italic: false, is_mono: false, is_struck: false, color: None, fill: None, sign: None, has_bar: false, is_rule: false, is_row: false, is_gap: false, is_picture: false }
     }
 }
 
