@@ -1,0 +1,4 @@
+Package {
+    name: "rubric"
+    ffi: Ffi { symbols: ["rubric_*"] }
+}
