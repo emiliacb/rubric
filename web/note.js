@@ -1,6 +1,7 @@
 /** A note of the core, and a copy of its text in lines, which is what a page draws. If the core breaks, the note opens again from the copy. */
 const DONE = 1;
 const LOST = 0;
+const HIDDEN = 1 << 31;
 export const LETTER = 0, WORD = 1, LINE = 2, ALL = 3;
 
 const encoder = new TextEncoder();
@@ -15,6 +16,18 @@ function sizeOf(text) {
   return size;
 }
 
+/** Where a place in bytes is as JavaScript counts. */
+function placeIn({ text, size }, byte) {
+  if (size === text.length) return byte;
+  let at = 0;
+  while (byte > 0) {
+    const letter = String.fromCodePoint(text.codePointAt(at));
+    byte -= sizeOf(letter);
+    at += letter.length;
+  }
+  return at;
+}
+
 const lineOf = (text) => ({ text, size: sizeOf(text) });
 
 export class Note {
@@ -26,6 +39,8 @@ export class Note {
   lines = [];
   anchor = 0;
   head = 0;
+  /** The names of the styles, from the lowest bit on. */
+  styles = [];
 
   /** @param {WebAssembly.Module} module */
   constructor(module, text) {
@@ -33,6 +48,8 @@ export class Note {
     this.#open(text);
     const size = Number(this.#core.rubric_size(this.#id));
     this.lines = this.#read(0, size).split("\n").map(lineOf);
+    const names = this.#core.rubric_styles(0, 0);
+    this.styles = decoder.decode(this.#fill(names, (at) => this.#core.rubric_styles(at, names))).split(" ");
   }
 
   get text() {
@@ -64,13 +81,57 @@ export class Note {
     return result;
   }
 
+  /** What a call of the core writes in `size` bytes. */
+  #fill(size, use) {
+    const at = this.#core.blood_alloc(size, 16) >>> 0;
+    use(at);
+    const bytes = new Uint8Array(this.#core.memory.buffer, at, size).slice();
+    this.#core.blood_free(at, size);
+    return bytes;
+  }
+
   #read(from, size) {
     if (!size) return "";
-    const at = this.#core.blood_alloc(size, 16) >>> 0;
-    if (this.#core.rubric_read(this.#id, from, at, size) !== DONE) throw new Error("the core lost the note");
-    const text = decoder.decode(new Uint8Array(this.#core.memory.buffer, at, size));
-    this.#core.blood_free(at, size);
-    return text;
+    return decoder.decode(this.#fill(size, (at) => {
+      if (this.#core.rubric_read(this.#id, from, at, size) !== DONE) throw new Error("the core lost the note");
+    }));
+  }
+
+  /**
+   * How `count` lines look from `first` on. The marks that `near` touches are seen, and with no `near` none is.
+   * @returns {{ style: number, parts: { text: string, style: number, hides: boolean }[] }[]}
+   */
+  look(first, count, near) {
+    try {
+      const numbers = this.#numbers(first, count, near ? Math.min(...near) : 1, near ? Math.max(...near) : 0);
+      let next = 0;
+      return this.lines.slice(first, first + count).map((line) => {
+        const [style, size] = numbers.subarray(next, next += 2);
+        let byte = 0;
+        let from = 0;
+        const parts = Array.from({ length: size }, () => {
+          const [bytes, bits] = numbers.subarray(next, next += 2);
+          const to = placeIn(line, byte += bytes);
+          const text = line.text.slice(from, from = to);
+          return { text, style: bits & ~HIDDEN, hides: (bits & HIDDEN) !== 0 };
+        });
+        return { style, parts };
+      });
+    } catch (error) {
+      this.#openAgain(error);
+      return this.lines.slice(first, first + count).map(({ text }) => ({ style: 0, parts: [{ text, style: 0, hides: false }] }));
+    }
+  }
+
+  #numbers(first, count, from, to) {
+    let size = 0;
+    let room = 1000;
+    for (;;) {
+      const bytes = this.#fill(room * 4, (at) => { size = this.#core.rubric_look(this.#id, first, count, from, to, at, room) >>> 0; });
+      if (size === LOST) throw new Error("the core lost the note");
+      if (size <= room) return new Uint32Array(bytes.buffer, 0, size);
+      room = size;
+    }
   }
 
   /** Says which lines are other ones: from `first`, `removed` went away and `added` came. It is null if nothing was done. */
@@ -85,11 +146,15 @@ export class Note {
       this.head = head;
       return change;
     } catch (error) {
-      console.error(error);
-      this.#open(this.text);
-      this.#core.rubric_select(this.#id, this.anchor, this.head, this.#out, 5);
+      this.#openAgain(error);
       return null;
     }
+  }
+
+  #openAgain(error) {
+    console.error(error);
+    this.#open(this.text);
+    this.#core.rubric_select(this.#id, this.anchor, this.head, this.#out, 5);
   }
 
   #copy(at, removed, added) {
@@ -107,15 +172,7 @@ export class Note {
   placeOf(byte) {
     let line = 0;
     while (line < this.lines.length - 1 && byte > this.lines[line].size) byte -= this.lines[line++].size + 1;
-    const { text, size } = this.lines[line];
-    if (size === text.length) return { line, at: byte };
-    let at = 0;
-    while (byte > 0) {
-      const letter = String.fromCodePoint(text.codePointAt(at));
-      byte -= sizeOf(letter);
-      at += letter.length;
-    }
-    return { line, at };
+    return { line, at: placeIn(this.lines[line], byte) };
   }
 
   byteOf({ line, at }) {
