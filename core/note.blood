@@ -2,40 +2,40 @@
 namespace rubric
 
 pub struct Note {
-    text: std.bytes.Bytes
+    pub text: std.bytes.Bytes
     /// Where the selection started. It is the same as `head` if nothing is selected.
-    anchor: u64
-    head: u64
-    past: Vec<Edit>
-    future: Vec<Edit>
+    pub anchor: u64
+    pub head: u64
+    priv past: Vec<Edit>
+    priv future: Vec<Edit>
     /// What the last edit was, if the next one of its kind is undone with it.
-    kind: Kind
-    lines: Vec<Line>
+    priv kind: Kind
+    priv lines: Vec<Line>
     /// The first line of the last change.
-    changed: Place
+    priv changed: Place
 }
 
 @derive(Copy) pub enum Kind { Typed, Erased, Other }
 
 /// `added` took the place of `removed`. `anchor` and `head` are the ones of before.
-pub struct Edit { at: u64, removed: std.bytes.Bytes, added: std.bytes.Bytes, anchor: u64, head: u64 }
+priv struct Edit { at: u64, removed: std.bytes.Bytes, added: std.bytes.Bytes, anchor: u64, head: u64 }
 
 /// The part of the text that changed: `added` bytes are now where `removed` bytes were.
-@derive(Copy) pub struct Change { at: u64, removed: u64, added: u64 }
+@derive(Copy) pub struct Change { pub at: u64, pub removed: u64, pub added: u64 }
 
 @derive(Copy) pub enum Unit { Letter, Word, Line, All }
 
-const UNDO_LIMIT: u64 = 1000
+priv const UNDO_LIMIT: u64 = 1000
 
 /// Lines end with "\n", also the ones of a text that has "\r\n". It is `.None` if the text is not UTF-8.
 pub fn clean(text: [u8]) -> Option<std.bytes.Bytes> {
     if !std.bytes.is_valid_utf8(text) { return .None }
-    let out = std.bytes.Bytes.with_capacity(text.len)
-    let from = 0u64
-    while from < text.len {
-        let to = std.bytes.find_byte(text, from, text.len, '\r')
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let from: u64 = 0
+    while from < text.len() {
+        let to = std.bytes.find_byte(text, from, text.len(), '\r')
         out.push_bytes(text[from..to])
-        if to < text.len && (to + 1 == text.len || text[to + 1] != '\n') { out.push_byte('\n') }
+        if to < text.len() && (to + 1 == text.len() || text[to + 1] != '\n') { out.push_byte('\n') }
         from = to + 1
     }
     .Some(out)
@@ -68,14 +68,14 @@ pub fn Note.select(mut n: Note, anchor: u64, head: u64) -> bool {
 priv fn put(mut text: std.bytes.Bytes, at: u64, removed: u64, added: [u8]) {
     let size = text.len()
     let rest = at + removed
-    if added.len > removed { text.resize(size + added.len - removed, 0) }
-    text.copy_within(at + added.len, rest, size - rest)
-    text.truncate(size + added.len - removed)
-    text.copy_from_slice(at, added, 0, added.len)
+    if added.len() > removed { text.resize(size + added.len() - removed, 0) }
+    text.copy_within(at + added.len(), rest, size - rest)
+    text.truncate(size + added.len() - removed)
+    text.copy_from_slice(at, added, 0, added.len())
 }
 
 priv fn copy_of(bytes: [u8]) -> std.bytes.Bytes {
-    let out = std.bytes.Bytes.with_capacity(bytes.len)
+    let out = std.bytes.Bytes.with_capacity(bytes.len())
     out.push_bytes(bytes)
     out
 }
@@ -127,9 +127,9 @@ priv fn is_word(text: std.bytes.Bytes, at: u64) -> bool {
 pub fn Note.step(n: Note, at: u64, unit: Unit, forward: bool) -> u64 {
     let text = n.text.view_of()
     match unit {
-        .All => if forward { text.len } else { 0 }
-        .Line => if forward { std.bytes.find_byte(text, at, text.len, '\n') } else {
-            match std.bytes.rfind_byte(text[0..at], '\n') { .Some(i) => i + 1, .None => 0 }
+        .All => if forward { text.len() } else { 0 }
+        .Line => if forward { std.bytes.find_byte(text, at, text.len(), '\n') } else {
+            match std.bytes.rfind_byte(text[..at], '\n') { .Some(i) => i + 1, .None => 0 }
         }
         .Letter => letter(text, at, forward)
         .Word => {

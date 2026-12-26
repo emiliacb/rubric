@@ -2,10 +2,10 @@
 namespace markdown
 
 /// A run of "*", "_" or "~" that can open or close. `from` and `to` are what is left of it.
-@derive(Copy) struct Run { from: u64, to: u64, letter: u8, size: u64, opens: bool, closes: bool }
+@derive(Copy) priv struct Run { from: u64, to: u64, letter: u8, size: u64, opens: bool, closes: bool }
 
 /// A "[" that can start a link, and how many runs were before it.
-@derive(Copy) struct Bracket { at: u64, runs: u64 }
+@derive(Copy) priv struct Bracket { at: u64, runs: u64 }
 
 /// The parts of `from` to `to` have `style`, and the marks at its two sides hide.
 priv fn push_pair(from: u64, inside: u64, outside: u64, to: u64, style: u32, mut out: Vec<rubric.Range>) {
@@ -53,7 +53,7 @@ priv fn inline(text: str, from: u64, to: u64, mut out: Vec<rubric.Range>) {
                 next = end + 1
             }
         } else if c == 'h' || c == 'w' {
-            next = bare_link(line, from, at, to, mut out)
+            next = bare_link(line, from, at, to, if brackets.is_empty() { '<' } else { ']' }, mut out)
         }
         at = next
     }
@@ -106,7 +106,7 @@ priv fn after_address(line: [u8], from: u64, to: u64) -> u64 {
         }
         at += 1
     } else {
-        let depth = 0u64
+        let depth: u64 = 0
         while at < to && line[at] > ' ' {
             if line[at] == '(' { depth += 1 }
             if line[at] == ')' {
@@ -141,16 +141,16 @@ priv fn is_address(line: [u8], from: u64, to: u64) -> bool {
 }
 
 priv fn starts(line: [u8], at: u64, to: u64, word: str) -> bool {
-    at + word.len < to && std.slice.eq(line[at..at + word.len], word)
+    at + word.len() < to && std.slice.eq(line[at..at + word.len()], word)
 }
 
-/// An address that is written with nothing around. What ends a sentence is not of it.
-priv fn bare_link(line: [u8], from: u64, at: u64, to: u64, mut out: Vec<rubric.Range>) -> u64 {
+/// An address that is written with nothing around, up to `stop`. What ends a sentence is not of it.
+priv fn bare_link(line: [u8], from: u64, at: u64, to: u64, stop: u8, mut out: Vec<rubric.Range>) -> u64 {
     if at > from && (std.text.is_ascii_alnum(line[at - 1]) || line[at - 1] >= 0x80) { return at + 1 }
     if !starts(line, at, to, "https://") && !starts(line, at, to, "http://") && !starts(line, at, to, "www.") { return at + 1 }
     let end = at
-    let depth = 0i64
-    while end < to && line[end] > ' ' && line[end] != '<' {
+    let depth: i64 = 0
+    while end < to && line[end] > ' ' && line[end] != '<' && line[end] != stop {
         if line[end] == '(' { depth += 1 }
         if line[end] == ')' { depth -= 1 }
         end += 1
@@ -165,10 +165,10 @@ priv fn bare_link(line: [u8], from: u64, at: u64, to: u64, mut out: Vec<rubric.R
 }
 
 priv fn ends_sentence(c: u8) -> bool {
-    c == '.' || c == ',' || c == ':' || c == ';' || c == '!' || c == '?' || c == '*' || c == '_' || c == '~' || c == '"' || c == '\'' || c == ']'
+    c is '.' | ',' | ':' | ';' | '!' | '?' | '*' | '_' | '~' | '"' | '\'' | ']'
 }
 
-@derive(Copy, Eq) enum Beside { Blank, Sign, Letter }
+@derive(Copy, Eq) priv enum Beside { Blank, Sign, Letter }
 
 priv fn beside(text: str, at: u64) -> Beside {
     let c = std.text.decode_char(text, at).c
@@ -200,7 +200,7 @@ priv fn push_emphasis(mut runs: Vec<Run>, first: u64, mut out: Vec<rubric.Range>
         let inside = runs[opening].to
         let outside = runs[closing].from
         let is_double = inside - runs[opening].from >= 2 && runs[closing].to - outside >= 2
-        let size = if is_double { 2u64 } else { 1 }
+        let size = if is_double { 2 } else { 1 }
         let style = if runs[closing].letter == '~' { STRIKE } else if is_double { BOLD } else { ITALIC }
         push_pair(inside - size, inside, outside, outside + size, style, mut out)
         runs[opening].to = inside - size

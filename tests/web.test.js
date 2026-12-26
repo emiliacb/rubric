@@ -73,6 +73,79 @@ test("marks wait for the mouse to be left, and what is under it is what is selec
   expect(await both()).toEqual(["oxree\n- [ ] four", "oxree\n- [ ] four"]);
 });
 
+test("the cursor goes past the marks that hide at an end of a line", async () => {
+  for (const [text, keys, at] of [
+    ["x **b**", ["cmd+left", "end"], 7],
+    ["x **b**", ["cmd+left", "cmd+down"], 7],
+    ["x\nx **b**\nx", ["cmd+left", "down", "right", "down", "down"], 11],
+    ["a long line\nx **b**\na long line", ["end", "down"], 19],
+    ["a long line\nx **b**\na long line", ["end", "down", "down"], 31],
+    ["a long line\nx **b**\na long line", ["end", "down", "down", "up", "up"], 11],
+    ["**b** x\nx", ["down", "up"], 0],
+  ]) {
+    await start(text);
+    for (const key of keys) {
+      await browser.key(key);
+      await browser.value(FRAME);
+    }
+    expect({ text, keys, at: (await note()).at }).toEqual({ text, keys, at: [at, at] });
+  }
+  await start("x **b**");
+  await mouse("mousePressed", [600, 30]);
+  await mouse("mouseReleased", [600, 30]);
+  await browser.value(FRAME);
+  await browser.type("Z");
+  expect(await both()).toEqual(["x **b**Z", "x **b**Z"]);
+});
+
+test("a bold word at an end is selected without its marks", async () => {
+  await start("x **b**\ny");
+  const at = await place("b", 0);
+  for (const clicks of [1, 2]) for (const type of ["mousePressed", "mouseReleased"]) await mouse(type, [at[0] + 3, at[1]], clicks);
+  await browser.value(FRAME);
+  expect((await note()).at).toEqual([4, 5]);
+});
+
+test("the page can be moved while something is composed over marks", async () => {
+  await start(`some **bold** words\n${"line **b**\n".repeat(400)}`);
+  await browser.key("alt+right");
+  for (let i = 0; i < 9; i++) await browser.key("shift+right");
+  await browser.cdp("Input.imeSetComposition", { text: "´", selectionStart: 1, selectionEnd: 1 });
+  for (const top of [6000, 0, 3000, 0]) {
+    await browser.value(`document.querySelector("#note").scrollTop = ${top}`);
+    for (let frame = 0; frame < 3; frame++) await browser.value(FRAME);
+  }
+  await browser.cdp("Input.insertText", { text: "é" });
+  await browser.value(FRAME);
+  const [page, core] = await both();
+  expect(page).toBe(core);
+  expect(core.split("\n")[0]).toBe("someé words");
+  expect(browser.errors).toEqual([]);
+});
+
+test("a composition over some lines that is cancelled leaves nothing in the ones around", async () => {
+  await start("```\none a\ntwo b\n> \nc");
+  for (const key of ["down", "down", "cmd+right", "left", "shift+up"]) await browser.key(key);
+  await browser.compose(["´", ""]);
+  await browser.type("x");
+  expect(await browser.value('document.querySelectorAll("#note br").length')).toBe(0);
+});
+
+test("what is composed over a selection leaves nothing in memory", async () => {
+  await start("one\n".repeat(1000));
+  const nodes = async () => {
+    await browser.cdp("HeapProfiler.collectGarbage");
+    return (await browser.cdp("Memory.getDOMCounters")).nodes;
+  };
+  const before = await nodes();
+  for (let i = 0; i < 20; i++) {
+    await browser.key("shift+left");
+    await browser.key("shift+left");
+    await browser.compose(["´", "é"]);
+  }
+  expect(await nodes() - before).toBeLessThan(300);
+});
+
 test("nothing is marked as near when the note does not have the keys", async () => {
   await start("# one");
   expect(await seen()).toBe("# one");

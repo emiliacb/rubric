@@ -1,15 +1,15 @@
 namespace markdown
 
-const ALONE: u64 = 1
+priv const ALONE: u64 = 1
 
 /// Each line of a note as it is seen, with the selection from `from` to `to`: what hides is in "<>", what has a style is in "{}", and the style of the line goes first.
-fn seen(text: str, from: u64, to: u64) -> str {
+priv fn seen(text: str, from: u64, to: u64) -> str {
     let n = rubric.Note.new(rubric.clean(text) ?? std.bytes.Bytes.new(), finder())
     let numbers: Vec<u32> = []
-    n.look(0, 1000, from, to, finder(), mut numbers)
+    n.look_into(0, 1000, from, to, finder(), mut numbers)
     let out = ""
-    let at = 0u64
-    let i = 0u64
+    let at: u64 = 0
+    let i: u64 = 0
     while i < numbers.len() {
         if at > 0 { out.push("\n") }
         if numbers[i] != 0 { out.push("${names(numbers[i])}: ") }
@@ -31,9 +31,9 @@ fn seen(text: str, from: u64, to: u64) -> str {
     out
 }
 
-fn names(style: u32) -> str {
+priv fn names(style: u32) -> str {
     let out = ""
-    let bit = 1u32
+    let bit: u32 = 1
     for name in STYLES.split(" ") {
         if style & bit != 0 {
             if out != "" { out.push("+") }
@@ -44,7 +44,7 @@ fn names(style: u32) -> str {
     out
 }
 
-fn wrong(cases: [(str, str)]) -> str {
+priv fn wrong(cases: [(str, str)]) -> str {
     let out = ""
     for (text, expected) in cases {
         let now = seen(text, ALONE, 0)
@@ -101,6 +101,8 @@ test "links" {
         ("<https://a.b/c> <a>", "<<>{link https://a.b/c}<>> <a>"),
         ("(see https://a.b/c_d_(e)), www.f.g.", "(see {link https://a.b/c_d_(e)}), {link www.f.g}."),
         ("xhttps://a https://", "xhttps://a https://"),
+        ("[https://a.b](https://a.b)", "<[>{link https://a.b}<](https://a.b)>"),
+        ("[see https://a.b] www.c.d", "[see {link https://a.b}] {link www.c.d}"),
     ]) == ""
 }
 
@@ -153,8 +155,19 @@ test "a mark is seen while the cursor touches what it marks" {
         (6, "heading-1: <bullet -> {mark # }a {mark **}{bold b}{mark **}"),
     ]
     for (at, expected) in cases { assert seen(text, at, at) == expected }
+    // The last line is out of the quote, and so of its fence.
+    let quote = seen("> ```\n> a\nb **c** d\n> e **f**", 8, 8)
+    assert quote == "quote+fence: {mark > ```}\nquote+fence: {mark > }a\nb <**>{bold c}<**> d\nquote: <> >e <**>{bold f}<**>"
     assert seen("- [x] a", 4, 4) == "{mark - }{task+done [x]} {done a}"
     assert seen("- [x] a", 6, 6) == "<- ><task [x]> {done a}"
+}
+
+test "a line with very many items is read at once" {
+    let text = ""
+    for _ in 0..500_000 { text.push("- ") }
+    text.push("x")
+    // It would take minutes if all of the line were read again in each item.
+    assert next(text, 0) == 0
 }
 
 test "random lines never break it" (seed: u64) {
@@ -162,8 +175,8 @@ test "random lines never break it" (seed: u64) {
     let parts = ["*", "**", "_", "`", "~~", "[", "]", "(", ")", "[[", "]]", "|", "!", "<", ">", "\\", " ", "a", "ñ", "👩‍👩‍👧", "https://", ":", "\"", "# ", "- ", "[x]", "```", "1.", "\n", "\t"]
     for _ in 0..200 {
         let text = ""
-        for _ in 0..r.below(30) { text.push(parts[r.below(parts.len)]) }
-        let at = r.below(text.len + 1)
-        assert seen(text, at, at).len >= text.len
+        for _ in 0..r.below(30) { text.push(parts[r.below(parts.len())]) }
+        let at = r.below(text.len() + 1)
+        assert seen(text, at, at).len() >= text.len()
     }
 }

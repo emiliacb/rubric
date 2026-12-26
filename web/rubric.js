@@ -32,6 +32,24 @@ function textAt(line, at) {
   return last;
 }
 
+/** A place in a line, or the end of the line that is on that side if only marks that hide are left there. */
+function pastHidden(line, at) {
+  let size = 0;
+  let start = null;
+  let end = 0;
+  for (const part of line.childNodes) {
+    const from = size;
+    size += part.textContent.length;
+    // A bullet or a box is seen, although its letters hide.
+    if (size === from || part.classList?.contains("hidden") && getComputedStyle(part).display === "none") continue;
+    start ??= from;
+    end = size;
+  }
+  if (start === null || line.classList.contains("blank")) return at;
+  if (at <= start) return 0;
+  return at >= end ? size : at;
+}
+
 /** @param {{ core: string | URL, text?: string, onChange?: () => void }} options `core` is the address of rubric.wasm. */
 export async function createEditor(root, { core, text = "", onChange = () => {} }) {
   const module = await WebAssembly.compileStreaming(fetch(core));
@@ -43,15 +61,20 @@ export class Editor {
   #onChange;
   #lines = [];
   /** Which parts are near what is seen. Only these are drawn with their styles. */
-  #seen = new Map();
+  #seen = new WeakMap();
   /** What each line has drawn: its styles, and its parts. */
   #looks = new WeakMap();
   /** The selection whose marks are seen. It waits while the mouse is pressed, so that what is under it does not move. */
   #near = null;
   #pressing = false;
   #composing = false;
-  /** The parts, and the lines of the one where something is composed, as they were before. */
-  #before;
+  /** The page as it was before something is composed: its parts, the lines of the ones where that is and what they had, and which lines it can change. */
+  #before = null;
+  /** Whether the place of the cursor in the page is not the one of the core, which goes past the marks that hide at an end of a line. */
+  #isPast = false;
+  /** The side where the up and down keys go, while no other key is pressed, and whether the browser forgot it. */
+  #column = null;
+  #isColumnLost = false;
   #dragging = false;
   #stop = new AbortController();
 
@@ -74,7 +97,10 @@ export class Editor {
     });
     on(root, "focus", () => this.#dress());
     on(root, "blur", () => this.#dress());
-    on(root, "pointerdown", () => { this.#pressing = true; });
+    on(root, "pointerdown", () => {
+      this.#pressing = true;
+      this.#column = null;
+    });
     for (const type of ["pointerup", "pointercancel"]) {
       on(document, type, () => {
         this.#pressing = false;
@@ -113,8 +139,9 @@ export class Editor {
       this.#take();
       this.#enter();
       this.#composing = true;
-      const part = this.#lines[note.placeOf(note.head).line].parentNode;
-      this.#before = { parts: [...root.children], part, lines: [...part.children] };
+      const { from, to } = this.#selected();
+      const parts = new Set(this.#lines.slice(from, to + 1).map((line) => line.parentNode));
+      this.#before = { from, to, parts: [...root.children], lines: new Map([...parts].map((part) => [part, new Map([...part.children].map((line) => [line, [...line.childNodes]]))])) };
     });
     on(root, "compositionend", (event) => this.#composed(event.data));
   }
@@ -125,12 +152,17 @@ export class Editor {
   }
 
   #byteOf(node, offset) {
+    const place = this.#placeOf(node, offset);
+    return place && this.note.byteOf(place);
+  }
+
+  #placeOf(node, offset) {
     if (!node || !this.#root.contains(node)) return null;
     if (node === this.#root || node.parentNode === this.#root) {
       // Between lines, as when a browser selects all of it.
       const next = node.childNodes[offset];
-      if (next) return this.#byteOf(next, 0);
-      return this.#byteOf(node.lastChild, node.lastChild.childNodes.length);
+      if (next) return this.#placeOf(next, 0);
+      return this.#placeOf(node.lastChild, node.lastChild.childNodes.length);
     }
     let line = node;
     while (line.parentNode.parentNode !== this.#root) line = line.parentNode;
@@ -139,15 +171,29 @@ export class Editor {
     const before = document.createRange();
     before.setStart(line, 0);
     before.setEnd(node, offset);
-    return this.note.byteOf({ line: index, at: before.toString().length });
+    return { line: index, at: before.toString().length };
+  }
+
+  /** The first line that is selected, and the last one. */
+  #selected() {
+    const [from, to] = [this.note.anchor, this.note.head].map((byte) => this.note.placeOf(byte).line).sort((a, b) => a - b);
+    return { from, to };
   }
 
   /** Takes the selection of the page to the core. */
   #take() {
     const { anchorNode, anchorOffset, focusNode, focusOffset } = getSelection();
-    const anchor = this.#byteOf(anchorNode, anchorOffset);
-    const head = this.#byteOf(focusNode, focusOffset);
-    if (anchor !== null && head !== null) this.note.select(anchor, head);
+    const anchor = this.#placeOf(anchorNode, anchorOffset);
+    const head = this.#placeOf(focusNode, focusOffset);
+    if (!anchor || !head) return;
+    const places = [this.#past(anchor, head), this.#past(head, anchor)];
+    this.#isPast = places[0].at !== anchor.at || places[1].at !== head.at;
+    this.note.select(...places.map((place) => this.note.byteOf(place)));
+  }
+
+  /** What is selected inside of one line stays as it is, so that a bold word is selected without its marks. */
+  #past({ line, at }, other) {
+    return { line, at: line === other.line && at !== other.at ? at : pastHidden(this.#lines[line], at) };
   }
 
   /** Draws the styles of the lines that are seen, and hides their marks or shows them. */
@@ -156,13 +202,21 @@ export class Editor {
     if (document.activeElement !== this.#root) this.#near = null;
     else if (!this.#pressing) this.#near = [note.anchor, note.head];
     let first = 0;
-    let isLost = false;
-    for (const part of this.#root.children) {
-      const count = part.childElementCount;
-      if (this.#isSeen(part)) for (const [i, look] of note.look(first, count, this.#near).entries()) isLost = this.#dressLine(this.#lines[first + i], look) || isLost;
+    let isLost = this.#isPast;
+    const before = this.#composing ? this.#before : null;
+    for (const part of before?.parts ?? this.#root.children) {
+      const count = before?.lines.get(part)?.size ?? part.childElementCount;
+      if (this.#isSeen(part)) {
+        for (const [i, look] of note.look(first, count, this.#near).entries()) {
+          const line = first + i;
+          // The browser changes the lines where something is composed, and can join them with the ones around.
+          if (before && line >= before.from - 1 && line <= before.to + 1) continue;
+          isLost = this.#dressLine(this.#lines[line], look) || isLost;
+        }
+      }
       first += count;
     }
-    if (isLost && !this.#composing && document.activeElement === this.#root) this.#select();
+    if (isLost && !this.#composing && !this.#pressing && document.activeElement === this.#root) this.#select();
   }
 
   #isSeen(part) {
@@ -202,6 +256,8 @@ export class Editor {
       return textAt(this.#lines[line], at);
     });
     getSelection().setBaseAndExtent(...anchor, ...head);
+    this.#isPast = false;
+    this.#isColumnLost = true;
   }
 
   /** Puts the selection of the core in the page, where the cursor can be seen. */
@@ -211,12 +267,37 @@ export class Editor {
     this.#scroll();
   }
 
-  #scroll() {
+  /** Where the cursor is in the window, or null if it is not in the note. */
+  #cursor() {
     const { focusNode, focusOffset } = getSelection();
-    if (!this.#root.contains(focusNode)) return;
+    if (!this.#root.contains(focusNode)) return null;
     const cursor = document.createRange();
     cursor.setStart(focusNode, focusOffset);
-    const { top, bottom } = cursor.getClientRects()[0] ?? focusNode.getBoundingClientRect();
+    return cursor.getClientRects()[0] ?? focusNode.getBoundingClientRect();
+  }
+
+  /** Answers false if the browser has to do it, as at the two ends of the note and of what is seen. */
+  #goUpOrDown(down, extend) {
+    this.#take();
+    const { note } = this;
+    const cursor = this.#cursor();
+    if (!cursor) return false;
+    const y = down ? cursor.bottom + cursor.height / 2 : cursor.top - cursor.height / 2;
+    const { offsetNode, offset } = document.caretPositionFromPoint(this.#column, y) ?? {};
+    if (offsetNode === this.#root || offsetNode?.parentNode === this.#root) return false;
+    const place = this.#placeOf(offsetNode, offset);
+    if (!place) return false;
+    const head = note.byteOf(this.#past(place, extend ? note.placeOf(note.anchor) : place));
+    if (down ? head <= note.head : head >= note.head) return false;
+    note.select(extend ? note.anchor : head, head);
+    this.#show();
+    return true;
+  }
+
+  #scroll() {
+    const cursor = this.#cursor();
+    if (!cursor) return;
+    const { top, bottom } = cursor;
     const seen = this.#root.getBoundingClientRect();
     const by = Math.min(top - seen.top, Math.max(bottom - seen.bottom, 0));
     if (Math.abs(by) < 1) return;
@@ -260,12 +341,33 @@ export class Editor {
     if (change?.added) this.#onChange();
   }
 
+  /** What was in the page before something was composed, but the lines that the browser changed have to be drawn again. */
+  #restore() {
+    const { parts, lines } = this.#before;
+    this.#before = null;
+    this.#composing = false;
+    const put = (node, its) => {
+      if (node.childNodes.length !== its.length || its.some((child, i) => child !== node.childNodes[i])) node.replaceChildren(...its);
+    };
+    put(this.#root, parts);
+    for (const [part, its] of lines) {
+      put(part, [...its.keys()]);
+      for (const [line, nodes] of its) put(line, nodes);
+    }
+  }
+
+  /** When nothing is left in a line, Chrome can join it with the ones around, so these are drawn too. */
+  #drawAround({ first, removed, added }) {
+    const above = Math.min(first, 1);
+    const around = above + Math.min(this.note.lines.length - first - added, 1);
+    this.#draw({ first: first - above, removed: removed + around, added: added + around });
+  }
+
   /** Chrome drops a composition over several lines without a word, after it changed the page. */
   #recover() {
     if (!this.#composing) return;
-    this.#composing = false;
-    this.#drawAll();
-    this.#draw(this.note.insert(""));
+    this.#restore();
+    this.#drawAround(this.note.insert(""));
   }
 
   #input(event) {
@@ -296,6 +398,8 @@ export class Editor {
     const { note } = this;
     const command = isMac ? metaKey : ctrlKey;
     const letter = key.toLowerCase();
+    const isUpOrDown = (key === "ArrowUp" || key === "ArrowDown") && !altKey && !ctrlKey && !metaKey;
+    if (!isUpOrDown && key !== "Shift") this.#column = null;
     if (command && !altKey && (letter === "z" || letter === "y" && !isMac)) {
       event.preventDefault();
       this.#draw(shiftKey || letter === "y" ? note.redo() : note.undo());
@@ -312,7 +416,10 @@ export class Editor {
       this.#take();
       note.move(isMac && metaKey ? LINE : (isMac ? altKey : ctrlKey) ? WORD : LETTER, key === "ArrowRight", shiftKey);
       this.#show();
-    }
+    } else if (isUpOrDown && this.#column === null) {
+      this.#column = this.#cursor()?.left ?? null;
+      this.#isColumnLost = false;
+    } else if (isUpOrDown && this.#isColumnLost && this.#goUpOrDown(key === "ArrowDown", shiftKey)) event.preventDefault();
   }
 
   /** What is dragged from the note itself is moved. */
@@ -342,16 +449,16 @@ export class Editor {
 
   /** While something is composed the browser writes in the page alone, so what it wrote is taken when it ends. */
   #composed(data) {
-    this.#composing = false;
+    if (!this.#composing) return;
     const { note } = this;
     const { line } = note.placeOf(note.head);
-    // Safari takes an empty line out of the page, and writes in its place.
-    if (note.anchor !== note.head || !this.#root.contains(this.#lines[line])) {
-      this.#drawAll();
-      this.#draw(note.insert(data));
+    const { focusNode, focusOffset } = getSelection();
+    // Safari takes an empty line out of the page and writes in its place, and it can write beside a line.
+    if (note.anchor !== note.head || !this.#lines[line].contains(focusNode)) {
+      this.#restore();
+      this.#drawAround(note.insert(data));
       return;
     }
-    const { focusNode, focusOffset } = getSelection();
     const cursor = this.#byteOfWritten(line, focusNode, focusOffset);
     const before = [...note.lines[line].text];
     const after = [...this.#lines[line].textContent];
@@ -360,6 +467,7 @@ export class Editor {
     while (start < head && before[start] === after[start]) start++;
     let end = 0;
     while (end < Math.min(before.length, after.length) - start && before.at(-1 - end) === after.at(-1 - end)) end++;
+    this.#restore();
     const byteAt = (letters) => note.byteOf({ line, at: before.slice(0, letters).join("").length });
     if (before.join("") !== after.join("")) {
       note.select(byteAt(start), byteAt(before.length - end));
@@ -367,13 +475,7 @@ export class Editor {
     }
     const at = note.byteOf({ line, at: cursor });
     note.select(at, at);
-    // When nothing is left in a line, Chrome can take it out of its part, write beside it, or join it with the ones around.
-    const { parts, part, lines } = this.#before;
-    if ([...this.#root.childNodes].some((child, i) => child !== parts[i]) || !part.isConnected) this.#root.replaceChildren(...parts);
-    part.replaceChildren(...lines);
-    const first = Math.max(line - 1, 0);
-    const count = Math.min(line + 2, note.lines.length) - first;
-    this.#draw({ first, removed: count, added: count });
+    this.#drawAround({ first: line, removed: 1, added: 1 });
   }
 
   #byteOfWritten(line, node, offset) {
