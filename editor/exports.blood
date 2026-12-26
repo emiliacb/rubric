@@ -2,8 +2,8 @@
 /// A trap also answers 0, and it loses the note: who calls keeps a copy of the text and opens it again.
 namespace editor
 
-const DONE: u32 = 1
-const REFUSED: u32 = 2
+priv const DONE: u32 = 1
+priv const REFUSED: u32 = 2
 
 /// Answers 0 if the text is not UTF-8.
 @export("rubric_open")
@@ -25,7 +25,7 @@ pub fn size(note: u64) -> i64 {
 @export("rubric_read")
 pub fn read(note: u64, from: u32, mut out: [u8]) -> u32 {
     let .Some(n) = std.hot.try_box_take<rubric.Note>(note) else { return 0 }
-    let to = from.to_u64() + out.len
+    let to = from.to_u64() + out.len()
     let fits = to <= n.text.len()
     if fits { let _ = std.slice.copy_bytes(mut out, n.text.view_range(from.to_u64(), to)) }
     let _ = std.hot.try_box_put<rubric.Note>(note, move n)
@@ -33,8 +33,8 @@ pub fn read(note: u64, from: u32, mut out: [u8]) -> u32 {
 }
 
 /// Does `f` and fills `out` with where the text changed, how many bytes went away, how many came, and the selection: its anchor and its head.
-priv fn act(note: u64, mut out: [u32], f: |mut rubric.Note| -> Option<rubric.Change>) -> u32 {
-    if out.len < 5 { return REFUSED }
+priv fn act(note: u64, mut out: [u32], f: (mut rubric.Note) -> Option<rubric.Change>) -> u32 {
+    if out.len() < 5 { return REFUSED }
     let .Some(n) = std.hot.try_box_take<rubric.Note>(note) else { return 0 }
     let done = f(mut n)
     if done is .Some(change) { n.follow(change, markdown.finder()) }
@@ -48,7 +48,7 @@ priv fn act(note: u64, mut out: [u32], f: |mut rubric.Note| -> Option<rubric.Cha
     DONE
 }
 
-const NOTHING: rubric.Change = rubric.Change { at: 0, removed: 0, added: 0 }
+priv const NOTHING: rubric.Change = rubric.Change { at: 0, removed: 0, added: 0 }
 
 priv fn unit_of(unit: u32) -> rubric.Unit {
     match unit { 0 => .Letter, 1 => .Word, 2 => .Line, _ => .All }
@@ -63,7 +63,7 @@ pub fn insert(note: u64, text: [u8], mut out: [u32]) -> u32 {
 
 @export("rubric_select")
 pub fn select(note: u64, anchor: u32, head: u32, mut out: [u32]) -> u32 {
-    act(note, mut out) { mut n => if n.select(anchor.to_u64(), head.to_u64()) { Option.Some(NOTHING) } else { .None } }
+    act(note, mut out) { mut n => if n.select(anchor.to_u64(), head.to_u64()) { .Some(NOTHING) } else { .None } }
 }
 
 /// `unit` is 0 for a letter, 1 for a word, 2 for a line and 3 for all the text.
@@ -71,7 +71,7 @@ pub fn select(note: u64, anchor: u32, head: u32, mut out: [u32]) -> u32 {
 pub fn move_by(note: u64, unit: u32, forward: bool, extend: bool, mut out: [u32]) -> u32 {
     act(note, mut out) { mut n =>
         n.move_by(unit_of(unit), forward, extend)
-        Option.Some(NOTHING)
+        .Some(NOTHING)
     }
 }
 
@@ -81,25 +81,25 @@ pub fn erase(note: u64, unit: u32, forward: bool, mut out: [u32]) -> u32 {
 }
 
 @export("rubric_undo")
-pub fn undo(note: u64, mut out: [u32]) -> u32 { act(note, mut out) { mut n => Option.Some(n.undo()) } }
+pub fn undo(note: u64, mut out: [u32]) -> u32 { act(note, mut out) { mut n => .Some(n.undo()) } }
 
 @export("rubric_redo")
-pub fn redo(note: u64, mut out: [u32]) -> u32 { act(note, mut out) { mut n => Option.Some(n.redo()) } }
+pub fn redo(note: u64, mut out: [u32]) -> u32 { act(note, mut out) { mut n => .Some(n.redo()) } }
 
-/// Fills `out` with how `count` lines look from `first` on, as `Note.look` says, and answers how many numbers that is. If they do not fit it writes none.
+/// Fills `out` with how `count` lines look from `first` on, as `Note.look_into` says, and answers how many numbers that is. If they do not fit it writes none.
 @export("rubric_look")
 pub fn look(note: u64, first: u32, count: u32, from: u32, to: u32, mut out: [u32]) -> u32 {
     let numbers: Vec<u32> = []
     let .Some(n) = std.hot.try_box_take<rubric.Note>(note) else { return 0 }
-    n.look(first.to_u64(), count.to_u64(), from.to_u64(), to.to_u64(), markdown.finder(), mut numbers)
+    n.look_into(first.to_u64(), count.to_u64(), from.to_u64(), to.to_u64(), markdown.finder(), mut numbers)
     let _ = std.hot.try_box_put<rubric.Note>(note, move n)
-    if numbers.len() <= out.len { let _ = std.slice.copy_from(mut out, numbers.view_of()) }
+    if numbers.len() <= out.len() { let _ = std.slice.copy_from(mut out, numbers.view_of()) }
     numbers.len().to_u32()
 }
 
 /// The names of the styles, with a space between them. The first one is the lowest bit of a style.
 @export("rubric_styles")
 pub fn styles(mut out: [u8]) -> u32 {
-    if markdown.STYLES.len <= out.len { let _ = std.slice.copy_bytes(mut out, markdown.STYLES) }
-    markdown.STYLES.len.to_u32()
+    if markdown.STYLES.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, markdown.STYLES) }
+    markdown.STYLES.len().to_u32()
 }
