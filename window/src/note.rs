@@ -54,11 +54,13 @@ pub struct Note {
     pub lines: Vec<Line>,
     pub anchor: usize,
     pub head: usize,
+    /// How many times the text changed.
+    pub changes: u64,
 }
 
 impl Note {
     pub fn new(text: &str) -> Self {
-        let mut note = Self { core: open(text), next_id: 0, lines: Vec::new(), anchor: 0, head: 0 };
+        let mut note = Self { core: open(text), next_id: 0, lines: Vec::new(), anchor: 0, head: 0, changes: 0 };
         let size = unsafe { rubric_size(note.core) };
         let text = read(note.core, 0, usize::try_from(size).expect("the core lost the note")).expect("the core lost the note");
         note.lines = note.lines_of(&text);
@@ -169,6 +171,7 @@ impl Note {
         let mut lines = self.lines_of(&text);
         lines[0].id = self.lines[first].id;
         self.lines.splice(first..=last, lines);
+        self.changes += 1;
         true
     }
 
