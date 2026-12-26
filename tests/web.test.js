@@ -5,21 +5,153 @@ import cases from "./keys.json";
 
 let browser;
 beforeAll(async () => { browser = await openBrowser(); });
-beforeEach(() => browser.value('start("")'));
+beforeEach(() => start(""));
 afterAll(() => browser.close());
+
+/** Before its first frame Chrome does not find the lines with the arrows nor with the mouse. */
+const FRAME = "new Promise((done) => requestAnimationFrame(() => setTimeout(done)))";
+const start = (text) => browser.value(`start(${JSON.stringify(text)}).then(() => ${FRAME})`);
 
 const note = () => browser.value("({ text: note.text, at: [note.anchor, note.head] })");
 /** The text that is drawn and the one of the core, which have to be the same. */
 const both = () => browser.value('[[...document.querySelectorAll("#note > div > div")].map((line) => line.textContent).join("\\n"), coreText()]');
 
-for (const { name, do: steps, text, at } of cases) {
+/** The text of each line without what hides. */
+const seen = () => browser.value(`[...document.querySelectorAll("#note > div > div")].map((line) => [...line.childNodes].filter(({ classList }) => !classList?.contains("hidden")).map(({ textContent }) => textContent).join("")).join("\\n")`);
+
+for (const { name, do: steps, text, at, seen: left } of cases) {
   test(name, async () => {
     for (const step of steps) for (const [what, value] of Object.entries(step)) await browser[what](value);
+    await browser.value(FRAME); // what the browser says of the selection arrives later than the key
     expect(await note()).toEqual({ text, at });
     expect(await both()).toEqual([text, text]);
+    if (left !== undefined) expect(await seen()).toBe(left);
     expect(browser.errors).toEqual([]);
   });
 }
+
+test("the other lines do not move when marks show", async () => {
+  const lines = ["# a", "## a", "### a", "#### a", "##### a", "###### a #", "a **b** _c_ ~~d~~ `e` [f](g) [[h]] \\*", "> a", ">", "- a", "- [ ] a", "- [x] **a**", "1. a", "---", "```", "# `a` *b*", "<https://a.b>"];
+  for (const line of lines) {
+    await browser.value(`start(${JSON.stringify(`x\n${line}\nend`)})`);
+    const tops = await browser.value(`[...Array(${line.length + 1}).keys()].map((at) => {
+      note.select(at + 1, at + 1);
+      document.querySelector("#note").dispatchEvent(new Event("focus"));
+      return [...document.querySelectorAll("#note > div > div")].at(-1).getBoundingClientRect().top;
+    })`);
+    expect({ line, tops: [...new Set(tops)] }).toEqual({ line, tops: [tops[0]] });
+  }
+});
+
+const mouse = (type, [x, y], clickCount = 1) => browser.cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount });
+const place = (word, at) => browser.value(`(() => {
+  const texts = document.createTreeWalker(document.querySelector("#note"), NodeFilter.SHOW_TEXT);
+  while (!texts.nextNode().data.includes(${JSON.stringify(word)}));
+  const range = document.createRange();
+  range.setStart(texts.currentNode, texts.currentNode.data.indexOf(${JSON.stringify(word)}) + ${at});
+  const { left, top } = range.getBoundingClientRect();
+  return [left, top + 5];
+})()`);
+
+test("marks wait for the mouse to be left, and what is under it is what is selected", async () => {
+  await start("one **two** three\n- [ ] four");
+  await mouse("mousePressed", await place("two", 1));
+  await browser.value(FRAME);
+  expect(await seen()).toBe("one two three\n four");
+  await mouse("mouseReleased", await place("two", 1));
+  await browser.value(FRAME);
+  expect((await note()).at).toEqual([7, 7]);
+  expect(await seen()).toBe("one **two** three\n four");
+  await browser.key("cmd+left");
+  await mouse("mousePressed", await place("one", 1));
+  await mouse("mouseMoved", await place("three", 2));
+  await mouse("mouseReleased", await place("three", 2));
+  await browser.value(FRAME);
+  expect((await note()).at).toEqual([1, 14]);
+  expect(await browser.value("getSelection().toString()")).toBe("ne **two** th");
+  await browser.type("x");
+  expect(await both()).toEqual(["oxree\n- [ ] four", "oxree\n- [ ] four"]);
+});
+
+test("the cursor goes past the marks that hide at an end of a line", async () => {
+  for (const [text, keys, at] of [
+    ["x **b**", ["cmd+left", "end"], 7],
+    ["x **b**", ["cmd+left", "cmd+down"], 7],
+    ["x\nx **b**\nx", ["cmd+left", "down", "right", "down", "down"], 11],
+    ["a long line\nx **b**\na long line", ["end", "down"], 19],
+    ["a long line\nx **b**\na long line", ["end", "down", "down"], 31],
+    ["a long line\nx **b**\na long line", ["end", "down", "down", "up", "up"], 11],
+    ["**b** x\nx", ["down", "up"], 0],
+  ]) {
+    await start(text);
+    for (const key of keys) {
+      await browser.key(key);
+      await browser.value(FRAME);
+    }
+    expect({ text, keys, at: (await note()).at }).toEqual({ text, keys, at: [at, at] });
+  }
+  await start("x **b**");
+  await mouse("mousePressed", [600, 30]);
+  await mouse("mouseReleased", [600, 30]);
+  await browser.value(FRAME);
+  await browser.type("Z");
+  expect(await both()).toEqual(["x **b**Z", "x **b**Z"]);
+});
+
+test("a bold word at an end is selected without its marks", async () => {
+  await start("x **b**\ny");
+  const at = await place("b", 0);
+  for (const clicks of [1, 2]) for (const type of ["mousePressed", "mouseReleased"]) await mouse(type, [at[0] + 3, at[1]], clicks);
+  await browser.value(FRAME);
+  expect((await note()).at).toEqual([4, 5]);
+});
+
+test("the page can be moved while something is composed over marks", async () => {
+  await start(`some **bold** words\n${"line **b**\n".repeat(400)}`);
+  await browser.key("alt+right");
+  for (let i = 0; i < 9; i++) await browser.key("shift+right");
+  await browser.cdp("Input.imeSetComposition", { text: "´", selectionStart: 1, selectionEnd: 1 });
+  for (const top of [6000, 0, 3000, 0]) {
+    await browser.value(`document.querySelector("#note").scrollTop = ${top}`);
+    for (let frame = 0; frame < 3; frame++) await browser.value(FRAME);
+  }
+  await browser.cdp("Input.insertText", { text: "é" });
+  await browser.value(FRAME);
+  const [page, core] = await both();
+  expect(page).toBe(core);
+  expect(core.split("\n")[0]).toBe("someé words");
+  expect(browser.errors).toEqual([]);
+});
+
+test("a composition over some lines that is cancelled leaves nothing in the ones around", async () => {
+  await start("```\none a\ntwo b\n> \nc");
+  for (const key of ["down", "down", "cmd+right", "left", "shift+up"]) await browser.key(key);
+  await browser.compose(["´", ""]);
+  await browser.type("x");
+  expect(await browser.value('document.querySelectorAll("#note br").length')).toBe(0);
+});
+
+test("what is composed over a selection leaves nothing in memory", async () => {
+  await start("one\n".repeat(1000));
+  const nodes = async () => {
+    await browser.cdp("HeapProfiler.collectGarbage");
+    return (await browser.cdp("Memory.getDOMCounters")).nodes;
+  };
+  const before = await nodes();
+  for (let i = 0; i < 20; i++) {
+    await browser.key("shift+left");
+    await browser.key("shift+left");
+    await browser.compose(["´", "é"]);
+  }
+  expect(await nodes() - before).toBeLessThan(300);
+});
+
+test("nothing is marked as near when the note does not have the keys", async () => {
+  await start("# one");
+  expect(await seen()).toBe("# one");
+  await browser.value("document.activeElement.blur()");
+  expect(await seen()).toBe("one");
+});
 
 test("a word that is dragged is moved, and a text from outside is inserted where it falls", async () => {
   const drag = (types, text, at) => browser.value(`(() => {
@@ -61,11 +193,11 @@ test("a selection between lines, as Firefox makes it, is of the lines", async ()
 });
 
 test("the cursor is seen in a line that is taller than the page", async () => {
-  await browser.value('start("one\\n".repeat(100) + "some words ".repeat(1000))');
+  await start("one\n".repeat(100) + "some words ".repeat(1000));
   await browser.key("cmd+a");
   for (const [key, low, high] of [["right", 400, 600], ["cmd+left", 0, 200], ["cmd+right", 400, 600]]) {
     await browser.key(key);
-    await browser.value("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done))))");
+    for (let frame = 0; frame < 5; frame++) await browser.value(FRAME); // the parts that come into view get their height first
     const top = await browser.value("getSelection().getRangeAt(0).getClientRects()[0].top");
     expect({ key, isSeen: top >= low && top <= high, top }).toMatchObject({ isSeen: true });
   }
@@ -83,4 +215,27 @@ test("a note of a megabyte is written in, in its middle and across its parts", a
   await browser.key("cmd+a");
   await browser.type("x");
   expect(await both()).toEqual(["x", "x"]);
+});
+
+test("what is left drawn after random keys is the same as in a new page", async () => {
+  const parts = ["*", "**", "_", "`", "~~", "[a](b)", "# ", "> ", "- ", "[x] ", "```\n", "\n", "a b", "ñ", "👩‍👩‍👧"];
+  const keys = ["left", "right", "up", "down", "alt+left", "shift+left", "shift+up", "cmd+left", "backspace", "delete", "alt+backspace", "cmd+z", "cmd+shift+z", "enter", "cmd+a"];
+  const composed = [["´", "é"], ["´", ""], ["k", "か"]];
+  const drawn = 'document.querySelector("#note").innerHTML.replaceAll(\' class=""\', "")';
+  let seed = 7;
+  const one = (list) => list[(seed = seed * 48271 % 2147483647) % list.length];
+  for (let round = 0; round < 15; round++) {
+    await start("");
+    const steps = Array.from({ length: 40 }, () => one([["type", one(parts)], ["type", one(parts)], ["key", one(keys)], ["compose", one(composed)]]));
+    for (const [what, value] of steps) await browser[what](value);
+    await browser.value(FRAME);
+    const { text, at: [anchor, head] } = await note();
+    const old = await browser.value(drawn);
+    const fresh = await browser.value(`start(${JSON.stringify(text)}).then(() => {
+      note.select(${anchor}, ${head});
+      document.querySelector("#note").dispatchEvent(new Event("focus"));
+      return ${drawn};
+    })`);
+    expect({ steps, drawn: old }).toEqual({ steps, drawn: fresh });
+  }
 });
