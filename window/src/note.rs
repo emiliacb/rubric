@@ -1,0 +1,175 @@
+//! A note of the core, and a copy of its text in lines, which is what the window draws. If the core breaks, the note opens again from the copy.
+use std::ops::Range;
+
+unsafe extern "C" {
+    fn rubric_open(text: *const u8, size: usize) -> u64;
+    fn rubric_close(note: u64) -> bool;
+    fn rubric_size(note: u64) -> i64;
+    fn rubric_read(note: u64, from: u32, out: *mut u8, size: usize) -> u32;
+    fn rubric_insert(note: u64, text: *const u8, size: usize, out: *mut u32, places: usize) -> u32;
+    fn rubric_select(note: u64, anchor: u32, head: u32, out: *mut u32, places: usize) -> u32;
+    fn rubric_move(note: u64, unit: u32, forward: bool, extend: bool, out: *mut u32, places: usize) -> u32;
+    fn rubric_erase(note: u64, unit: u32, forward: bool, out: *mut u32, places: usize) -> u32;
+    fn rubric_undo(note: u64, out: *mut u32, places: usize) -> u32;
+    fn rubric_redo(note: u64, out: *mut u32, places: usize) -> u32;
+}
+
+const LOST: u32 = 0;
+const DONE: u32 = 1;
+
+#[derive(Clone, Copy)]
+#[repr(u32)]
+pub enum Unit {
+    Letter,
+    Word,
+    Line,
+    All,
+}
+
+pub struct Line {
+    /// It stays the same while the line is there, whatever comes above it.
+    pub id: u64,
+    pub text: String,
+}
+
+pub struct Note {
+    core: u64,
+    next_id: u64,
+    pub lines: Vec<Line>,
+    pub anchor: usize,
+    pub head: usize,
+}
+
+impl Note {
+    pub fn new(text: &str) -> Self {
+        let mut note = Self { core: open(text), next_id: 0, lines: Vec::new(), anchor: 0, head: 0 };
+        let size = unsafe { rubric_size(note.core) };
+        let text = read(note.core, 0, usize::try_from(size).expect("the core lost the note")).expect("the core lost the note");
+        note.lines = note.lines_of(&text);
+        note
+    }
+
+    pub fn text(&self) -> String {
+        self.lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>().join("\n")
+    }
+
+    pub fn selected(&self) -> Range<usize> {
+        self.anchor.min(self.head)..self.anchor.max(self.head)
+    }
+
+    /// The line of a byte, and the byte in it.
+    pub fn place_of(&self, mut byte: usize) -> (usize, usize) {
+        for (index, line) in self.lines.iter().enumerate() {
+            if byte <= line.text.len() {
+                return (index, byte);
+            }
+            byte -= line.text.len() + 1;
+        }
+        let last = self.lines.len() - 1;
+        (last, self.lines[last].text.len())
+    }
+
+    pub fn byte_of(&self, line: usize, at: usize) -> usize {
+        self.lines[..line].iter().map(|line| line.text.len() + 1).sum::<usize>() + at
+    }
+
+    pub fn insert(&mut self, text: &str) {
+        self.act(|core, out| unsafe { rubric_insert(core, text.as_ptr(), text.len(), out, 5) });
+    }
+
+    pub fn select(&mut self, anchor: usize, head: usize) {
+        self.act(|core, out| unsafe { rubric_select(core, anchor as u32, head as u32, out, 5) });
+    }
+
+    pub fn move_by(&mut self, unit: Unit, forward: bool, extend: bool) {
+        self.act(|core, out| unsafe { rubric_move(core, unit as u32, forward, extend, out, 5) });
+    }
+
+    pub fn erase(&mut self, unit: Unit, forward: bool) {
+        self.act(|core, out| unsafe { rubric_erase(core, unit as u32, forward, out, 5) });
+    }
+
+    pub fn undo(&mut self) {
+        self.act(|core, out| unsafe { rubric_undo(core, out, 5) });
+    }
+
+    pub fn redo(&mut self) {
+        self.act(|core, out| unsafe { rubric_redo(core, out, 5) });
+    }
+
+    fn act(&mut self, call: impl FnOnce(u64, *mut u32) -> u32) {
+        let mut out = [0_u32; 5];
+        let code = call(self.core, out.as_mut_ptr());
+        let [at, removed, added, anchor, head] = out.map(|place| place as usize);
+        let is_lost = code == LOST || code == DONE && !self.copy(at, removed, added);
+        if is_lost {
+            eprintln!("the core lost the note, so it opens again");
+            unsafe { rubric_close(self.core) };
+            self.core = open(&self.text());
+            unsafe { rubric_select(self.core, self.anchor as u32, self.head as u32, out.as_mut_ptr(), 5) };
+        } else if code == DONE {
+            (self.anchor, self.head) = (anchor, head);
+        }
+    }
+
+    /// Changes the lines that the core changed. It is false if the core lost the note.
+    fn copy(&mut self, at: usize, removed: usize, added: usize) -> bool {
+        if removed == 0 && added == 0 {
+            return true;
+        }
+        let Some(text) = read(self.core, at, added) else { return false };
+        let (first, from) = self.place_of(at);
+        let (last, to) = self.place_of(at + removed);
+        let text = format!("{}{text}{}", &self.lines[first].text[..from], &self.lines[last].text[to..]);
+        let mut lines = self.lines_of(&text);
+        lines[0].id = self.lines[first].id;
+        self.lines.splice(first..=last, lines);
+        true
+    }
+
+    fn lines_of(&mut self, text: &str) -> Vec<Line> {
+        let first = self.next_id;
+        let lines: Vec<Line> = text.split('\n').zip(first..).map(|(text, id)| Line { id, text: text.into() }).collect();
+        self.next_id += lines.len() as u64;
+        lines
+    }
+}
+
+impl Drop for Note {
+    fn drop(&mut self) {
+        unsafe { rubric_close(self.core) };
+    }
+}
+
+fn open(text: &str) -> u64 {
+    let core = unsafe { rubric_open(text.as_ptr(), text.len()) };
+    assert!(core != 0, "the core cannot open a note");
+    core
+}
+
+fn read(core: u64, from: usize, size: usize) -> Option<String> {
+    let mut bytes = vec![0; size];
+    let code = unsafe { rubric_read(core, from as u32, bytes.as_mut_ptr(), size) };
+    if code == DONE { String::from_utf8(bytes).ok() } else { None }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_core_that_breaks_loses_the_edit_that_broke_it_and_nothing_else() {
+        let mut note = Note::new("one\r\ntwo");
+        note.select(5, 6);
+        note.act(|core, out| unsafe { rubric_insert(core, std::ptr::null(), 5, out, 5) });
+        assert_eq!((note.text().as_str(), note.anchor, note.head), ("one\ntwo", 5, 6));
+        note.insert("ñ");
+        assert_eq!((note.text().as_str(), note.anchor, note.head), ("one\ntño", 7, 7));
+        assert_eq!(read(note.core, 0, 8).as_deref(), Some("one\ntño"));
+        unsafe { rubric_close(note.core) };
+        note.insert("x");
+        assert_eq!(note.text(), "one\ntño");
+        note.insert("y");
+        assert_eq!(note.text(), "one\ntñyo");
+    }
+}
