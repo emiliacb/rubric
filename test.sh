@@ -1,0 +1,7 @@
+#!/bin/sh
+# Builds everything in dist/ and runs all the tests.
+set -e
+cd "$(dirname "$0")"
+export PATH="$HOME/.blood/bin:$PATH"
+
+(cd core && blood check && blood lint && blood test)

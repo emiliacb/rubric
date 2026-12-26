@@ -1,0 +1,159 @@
+namespace rubric
+
+/// What a person sees as one letter each, and whether it is of a word.
+const LETTERS: [(str, bool); 12] = [
+    ("a", true), ("Z", true), ("7", true), ("_", true), ("ñ", true), ("e\u{301}", true), ("語", true),
+    (" ", false), (".", false), ("\n", false), ("👩‍👩‍👧", false), ("🇦🇷", false),
+]
+const LINE: u64 = 9
+
+/// A note without anything clever: a list of letters, and places that count them.
+struct Naive { letters: Vec<u64>, anchor: u64, head: u64 }
+
+fn Naive.bytes(n: Naive, places: u64) -> u64 {
+    let sum = 0u64
+    for i in 0..places { sum += LETTERS[n.letters[i]].0.len }
+    sum
+}
+
+fn Naive.text(n: Naive) -> str {
+    let out = ""
+    for i in 0..n.letters.len() { out.push(LETTERS[n.letters[i]].0) }
+    out
+}
+
+fn Naive.replace(mut n: Naive, from: u64, to: u64, added: Vec<u64>) {
+    let next: Vec<u64> = []
+    for i in 0..from { next.push(n.letters[i]) }
+    for i in 0..added.len() { next.push(added[i]) }
+    for i in to..n.letters.len() { next.push(n.letters[i]) }
+    n.letters = next
+    n.anchor = from + added.len()
+    n.head = n.anchor
+}
+
+fn Naive.step(n: Naive, unit: u64, forward: bool) -> u64 {
+    let at = n.head
+    let inside = false
+    while if forward { at < n.letters.len() } else { at > 0 } {
+        let letter = n.letters[if forward { at } else { at - 1 }]
+        if unit == 1 && inside && !LETTERS[letter].1 { break }
+        if unit == 2 && letter == LINE { break }
+        inside = LETTERS[letter].1
+        at = if forward { at + 1 } else { at - 1 }
+        if unit == 0 { break }
+    }
+    at
+}
+
+fn same(note: Note, naive: Naive) -> bool {
+    (note.text.to_str() ?? "not UTF-8") == naive.text() && note.anchor == naive.bytes(naive.anchor) && note.head == naive.bytes(naive.head)
+}
+
+fn now(n: Note) -> str {
+    let text = n.text.to_str() ?? "not UTF-8"
+    "${n.anchor} ${n.head} $text"
+}
+
+fn bytes(s: str) -> std.bytes.Bytes { clean(s) ?? std.bytes.Bytes.new() }
+
+fn note(s: str) -> Note { Note.new(bytes(s)) }
+
+test "random edits do the same as a naive note" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let n = Note.new(std.bytes.Bytes.new())
+    let naive = Naive { letters: [], anchor: 0, head: 0 }
+    let seen: Vec<str> = [now(n)]
+    for _ in 0..400 {
+        let unit = r.below(4)
+        let forward = r.below(2) == 0
+        let low = if naive.anchor < naive.head { naive.anchor } else { naive.head }
+        let high = if naive.anchor < naive.head { naive.head } else { naive.anchor }
+        match r.below(10) {
+            0 => {
+                naive.anchor = r.below(naive.letters.len() + 1)
+                naive.head = r.below(naive.letters.len() + 1)
+                assert n.select(naive.bytes(naive.anchor), naive.bytes(naive.head))
+            }
+            1 | 2 => {
+                let extend = r.below(2) == 0
+                n.move_by(unit_of(unit.to_u32()), forward, extend)
+                naive.head = if unit == 0 && !extend && low != high { if forward { high } else { low } } else { naive.step(unit, forward) }
+                if !extend { naive.anchor = naive.head }
+            }
+            3 | 4 => {
+                let _ = n.erase(unit_of(unit.to_u32()), forward)
+                let other = if low != high { naive.anchor } else { naive.step(unit, forward) }
+                if other == naive.head { other = naive.step(0, forward) }
+                if other < naive.head { naive.replace(other, naive.head, []) } else { naive.replace(naive.head, other, []) }
+            }
+            _ => {
+                let added: Vec<u64> = []
+                for _ in 0..r.below(4) { added.push(r.below(LETTERS.len)) }
+                let written = Naive { letters: added.clone(), anchor: 0, head: 0 }.text()
+                let .Some(change) = n.insert(bytes(written)) else { return }
+                assert change.at == naive.bytes(low)
+                assert change.added == written.len
+                naive.replace(low, high, added)
+            }
+        }
+        assert same(n, naive)
+        seen.push(now(n))
+    }
+    let last = n.text.to_str()?
+    let i = seen.len()
+    while n.past.len() > 0 {
+        let _ = n.undo()
+        let state = now(n)
+        while i > 0 && seen[i - 1] != state { i -= 1 }
+        assert i > 0
+    }
+    assert n.text.is_empty()
+    while n.future.len() > 0 { let _ = n.redo() }
+    assert n.text.to_str()? == last
+}
+
+test "a word is undone at a time, and moving starts another one" {
+    let n = note("")
+    for letter in ["o", "n", "e", " ", "t", "w", "o"] { let _ = n.insert(bytes(letter)) }
+    let _ = n.undo()
+    assert n.text.to_str()? == "one"
+    let _ = n.redo()
+    assert now(n) == "7 7 one two"
+    n.move_by(.Letter, false, false)
+    let _ = n.insert(bytes("x"))
+    let _ = n.undo()
+    assert now(n) == "6 6 one two"
+}
+
+test "what was selected comes back selected" {
+    let n = note("the price")
+    assert n.select(9, 4)
+    let _ = n.insert(bytes("cost"))
+    assert now(n) == "8 8 the cost"
+    let change = n.undo()
+    assert now(n) == "9 4 the price"
+    assert change.at == 4 && change.removed == 4 && change.added == 5
+}
+
+test "a place in the middle of a character or outside is refused and changes nothing" {
+    let n = note("ñu")
+    assert !n.select(1, 1)
+    assert !n.select(0, 4)
+    assert n.replace(2, 0, bytes("x"), .Other) is .None
+    assert now(n) == "0 0 ñu"
+}
+
+test "lines end with one byte, and what is not UTF-8 is refused" {
+    assert now(note("a\r\nb\rc\r")) == "0 0 a\nb\nc\n"
+    assert clean([0xffu8]) is .None
+}
+
+test "undo keeps the last thousand edits" {
+    let n = note("")
+    for _ in 0..1100 {
+        let _ = n.replace(0, 0, bytes("a"), .Other)
+    }
+    while n.past.len() > 0 { let _ = n.undo() }
+    assert n.text.len() == 100
+}
