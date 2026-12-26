@@ -1,0 +1,182 @@
+namespace markdown
+
+priv const ALONE: u64 = 1
+
+/// Each line of a note as it is seen, with the selection from `from` to `to`: what hides is in "<>", what has a style is in "{}", and the style of the line goes first.
+priv fn seen(text: str, from: u64, to: u64) -> str {
+    let n = rubric.Note.new(rubric.clean(text) ?? std.bytes.Bytes.new(), finder())
+    let numbers: Vec<u32> = []
+    n.look_into(0, 1000, from, to, finder(), mut numbers)
+    let out = ""
+    let at: u64 = 0
+    let i: u64 = 0
+    while i < numbers.len() {
+        if at > 0 { out.push("\n") }
+        if numbers[i] != 0 { out.push("${names(numbers[i])}: ") }
+        let count = numbers[i + 1].to_u64()
+        i += 2
+        for _ in 0..count {
+            let size = numbers[i].to_u64()
+            let style = numbers[i + 1]
+            let part = text[at..at + size]
+            let hides = style & rubric.HIDDEN != 0
+            let named = names(style & (BULLET | TASK | if hides { 0 } else { 0x7fff_ffff }))
+            let inside = if named == "" { part } else { "$named $part" }
+            out.push(if hides { "<$inside>" } else if named == "" { part } else { "{$inside}" })
+            at += size
+            i += 2
+        }
+        at += 1
+    }
+    out
+}
+
+priv fn names(style: u32) -> str {
+    let out = ""
+    let bit: u32 = 1
+    for name in STYLES.split(" ") {
+        if style & bit != 0 {
+            if out != "" { out.push("+") }
+            out.push(name)
+        }
+        bit *= 2
+    }
+    out
+}
+
+priv fn wrong(cases: [(str, str)]) -> str {
+    let out = ""
+    for (text, expected) in cases {
+        let now = seen(text, ALONE, 0)
+        if now != expected { out.push("\n$text\n  is   $now\n  not  $expected") }
+    }
+    out
+}
+
+test "emphasis" {
+    assert wrong([
+        ("a *b* c", "a <*>{italic b}<*> c"),
+        ("a **b** c", "a <**>{bold b}<**> c"),
+        ("a _b_ __c__", "a <_>{italic b}<_> <__>{bold c}<__>"),
+        ("***a***", "<*><**>{bold+italic a}<**><*>"),
+        ("**a *b* c**", "<**>{bold a }<*>{bold+italic b}<*>{bold  c}<**>"),
+        ("*a **b***", "<*>{italic a }<**>{bold+italic b}<**><*>"),
+        ("~~a *b*~~", "<~~>{strike a }<*>{italic+strike b}<*><~~>"),
+        ("**ñ 👩‍👩‍👧**.", "<**>{bold ñ 👩‍👩‍👧}<**>."),
+        ("snake_case_name and 2 * 3 * 4", "snake_case_name and 2 * 3 * 4"),
+        ("un*frigging*believable", "un<*>{italic frigging}<*>believable"),
+        ("** a** **b", "** a** **b"),
+        ("*a **b* c**", "<*>{italic a }<**>{italic b}<*>{italic  c}<*><*>"),
+        ("*a", "*a"),
+        ("****", "rule: <****>"),
+        ("a ****", "a ****"),
+        ("~a~ ~~~", "~a~ ~~~"),
+        ("\\*a\\* \\a", "<\\>*a<\\>* \\a"),
+    ]) == ""
+}
+
+test "code in a line" {
+    assert wrong([
+        ("a `b` c", "a <`>{code b}<`> c"),
+        ("``a`b``", "<``>{code a`b}<``>"),
+        ("`*a* [b](c)`", "<`>{code *a* [b](c)}<`>"),
+        ("*a `b*` c", "*a <`>{code b*}<`> c"),
+        ("`a", "`a"),
+        ("`a ``b``", "`a <``>{code b}<``>"),
+        ("**`a`**", "<**><`>{bold+code a}<`><**>"),
+    ]) == ""
+}
+
+test "links" {
+    assert wrong([
+        ("[a](b) c", "<[>{link a}<](b)> c"),
+        ("[a *b*](/c(d) \"e\")", "<[>{link a }<*>{italic+link b}<*><](/c(d) \"e\")>"),
+        ("[a](<b c>)", "<[>{link a}<](<b c>)>"),
+        ("*[a*](b)", "*<[>{link a*}<](b)>"),
+        ("**[a](b)**", "<**><[>{bold+link a}<](b)><**>"),
+        ("![a](b)", "<![>{link a}<](b)>"),
+        ("[a] (b) [](c) [d](e f)", "[a] (b) [](c) [d](e f)"),
+        ("[a [b](c)](d)", "[a <[>{link b}<](c)>](d)"),
+        ("[[a b]] [[a|c]] [[]]", "<[[>{link a b}<]]> <[[a|>{link c}<]]> [[]]"),
+        ("<https://a.b/c> <a>", "<<>{link https://a.b/c}<>> <a>"),
+        ("(see https://a.b/c_d_(e)), www.f.g.", "(see {link https://a.b/c_d_(e)}), {link www.f.g}."),
+        ("xhttps://a https://", "xhttps://a https://"),
+        ("[https://a.b](https://a.b)", "<[>{link https://a.b}<](https://a.b)>"),
+        ("[see https://a.b] www.c.d", "[see {link https://a.b}] {link www.c.d}"),
+    ]) == ""
+}
+
+test "headings and rules" {
+    assert wrong([
+        ("# a *b*", "heading-1: <# >a <*>{italic b}<*>"),
+        ("###### a ##", "heading-6: <###### >a< ##>"),
+        ("## a#", "heading-2: <## >a#"),
+        ("####### a", "####### a"),
+        ("#a", "#a"),
+        ("#", "heading-1: <#>"),
+        ("---\n* * *\n--", "rule: <--->\nrule: <* * *>\n--"),
+        ("a\n---\n\n---", "a\n---\n\nrule: <--->"),
+        ("a\n***", "a\nrule: <***>"),
+    ]) == ""
+}
+
+test "quotes, lists and tasks" {
+    assert wrong([
+        ("> a **b**", "quote: <> >a <**>{bold b}<**>"),
+        ("> > a", "quote: <> > >a"),
+        (">", "quote: <>>"),
+        ("- a\n  * b\n+ c", "<bullet -> a\n  <bullet *> b\n<bullet +> c"),
+        ("1. a\n20) b", "{number 1.} a\n{number 20)} b"),
+        ("- [ ] a\n- [x] b *c*", "<- ><task [ ]> a\n<- ><task [x]> {done b }<*>{italic+done c}<*>"),
+        ("1. [ ] a", "{number 1.} <task [ ]> a"),
+        ("- [y] a", "<bullet -> [y] a"),
+        ("- # a", "heading-1: <bullet -> <# >a"),
+        ("- > a", "<bullet -> > a"),
+        ("> - a", "quote: <> ><bullet -> a"),
+        ("-a 1.a 1234567890. a", "-a 1.a 1234567890. a"),
+        ("-", "<bullet ->"),
+    ]) == ""
+}
+
+test "a fence has no marks inside, and ends with one of its kind" {
+    assert wrong([
+        ("```js\n*a*\n~~~\n```\n*b*", "fence: <```js>\nfence: *a*\nfence: ~~~\nfence: <```>\n<*>{italic b}<*>"),
+        ("~~~~\n~~~\n~~~~ a\n~~~~~", "fence: <~~~~>\nfence: ~~~\nfence: ~~~~ a\nfence: <~~~~~>"),
+        ("```a```", "<```>{code a}<```>"),
+        ("> ```\n> # a\n# b", "quote+fence: <> ```>\nquote+fence: <> ># a\nheading-1: <# >b"),
+    ]) == ""
+}
+
+test "a mark is seen while the cursor touches what it marks" {
+    let text = "- # a **b**"
+    let cases: [(u64, str); 3] = [
+        (0, "heading-1: {bullet -} {mark # }a <**>{bold b}<**>"),
+        (2, "heading-1: <bullet -> {mark # }a <**>{bold b}<**>"),
+        (6, "heading-1: <bullet -> {mark # }a {mark **}{bold b}{mark **}"),
+    ]
+    for (at, expected) in cases { assert seen(text, at, at) == expected }
+    // The last line is out of the quote, and so of its fence.
+    let quote = seen("> ```\n> a\nb **c** d\n> e **f**", 8, 8)
+    assert quote == "quote+fence: {mark > ```}\nquote+fence: {mark > }a\nb <**>{bold c}<**> d\nquote: <> >e <**>{bold f}<**>"
+    assert seen("- [x] a", 4, 4) == "{mark - }{task+done [x]} {done a}"
+    assert seen("- [x] a", 6, 6) == "<- ><task [x]> {done a}"
+}
+
+test "a line with very many items is read at once" {
+    let text = ""
+    for _ in 0..500_000 { text.push("- ") }
+    text.push("x")
+    // It would take minutes if all of the line were read again in each item.
+    assert next(text, 0) == 0
+}
+
+test "random lines never break it" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let parts = ["*", "**", "_", "`", "~~", "[", "]", "(", ")", "[[", "]]", "|", "!", "<", ">", "\\", " ", "a", "ñ", "👩‍👩‍👧", "https://", ":", "\"", "# ", "- ", "[x]", "```", "1.", "\n", "\t"]
+    for _ in 0..200 {
+        let text = ""
+        for _ in 0..r.below(30) { text.push(parts[r.below(parts.len())]) }
+        let at = r.below(text.len() + 1)
+        assert seen(text, at, at).len() >= text.len()
+    }
+}

@@ -1,24 +1,15 @@
-/// What a page and a window call. A call answers `DONE`, `REFUSED` if it cannot be done and changed nothing, or 0 if the note is lost.
+/// The core and Markdown together, and what a page and a window call. A call answers `DONE`, `REFUSED` if it cannot be done and changed nothing, or 0 if the note is lost.
 /// A trap also answers 0, and it loses the note: who calls keeps a copy of the text and opens it again.
 namespace editor
 
 priv const DONE: u32 = 1
 priv const REFUSED: u32 = 2
 
-/// No line has a style yet.
-priv fn finder() -> rubric.Finder { rubric.Finder { next: next, find: find, joins: joins } }
-
-priv fn next(_line: [u8], _state: u32) -> u32 { 0 }
-
-priv fn find(_line: str, _state: u32) -> rubric.Found { rubric.Found { style: 0, ranges: [] } }
-
-priv fn joins(_line: [u8], _state: u32) -> bool { false }
-
 /// Answers 0 if the text is not UTF-8.
 @export("rubric_open")
 pub fn open(text: [u8]) -> u64 {
     let .Some(cleaned) = rubric.clean(text) else { return 0 }
-    std.hot.box_new_shared(rubric.Note.new(move cleaned, finder()))
+    std.hot.box_new_shared(rubric.Note.new(move cleaned, markdown.finder()))
 }
 
 @export("rubric_close")
@@ -46,7 +37,7 @@ priv fn act(note: u64, mut out: [u32], f: (mut rubric.Note) -> Option<rubric.Cha
     if out.len() < 5 { return REFUSED }
     let .Some(n) = std.hot.try_box_take<rubric.Note>(note) else { return 0 }
     let done = f(mut n)
-    if done is .Some(change) { n.follow(change, finder()) }
+    if done is .Some(change) { n.follow(change, markdown.finder()) }
     out[3] = n.anchor.to_u32()
     out[4] = n.head.to_u32()
     let _ = std.hot.try_box_put<rubric.Note>(note, move n)
@@ -94,3 +85,21 @@ pub fn undo(note: u64, mut out: [u32]) -> u32 { act(note, mut out) { mut n => .S
 
 @export("rubric_redo")
 pub fn redo(note: u64, mut out: [u32]) -> u32 { act(note, mut out) { mut n => .Some(n.redo()) } }
+
+/// Fills `out` with how `count` lines look from `first` on, as `Note.look_into` says, and answers how many numbers that is. If they do not fit it writes none.
+@export("rubric_look")
+pub fn look(note: u64, first: u32, count: u32, from: u32, to: u32, mut out: [u32]) -> u32 {
+    let numbers: Vec<u32> = []
+    let .Some(n) = std.hot.try_box_take<rubric.Note>(note) else { return 0 }
+    n.look_into(first.to_u64(), count.to_u64(), from.to_u64(), to.to_u64(), markdown.finder(), mut numbers)
+    let _ = std.hot.try_box_put<rubric.Note>(note, move n)
+    if numbers.len() <= out.len() { let _ = std.slice.copy_from(mut out, numbers.view_of()) }
+    numbers.len().to_u32()
+}
+
+/// The names of the styles, with a space between them. The first one is the lowest bit of a style.
+@export("rubric_styles")
+pub fn styles(mut out: [u8]) -> u32 {
+    if markdown.STYLES.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, markdown.STYLES) }
+    markdown.STYLES.len().to_u32()
+}

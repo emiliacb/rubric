@@ -1,0 +1,222 @@
+/// The marks inside a line: emphasis, code and links.
+namespace markdown
+
+/// A run of "*", "_" or "~" that can open or close. `from` and `to` are what is left of it.
+@derive(Copy) priv struct Run { from: u64, to: u64, letter: u8, size: u64, opens: bool, closes: bool }
+
+/// A "[" that can start a link, and how many runs were before it.
+@derive(Copy) priv struct Bracket { at: u64, runs: u64 }
+
+/// The parts of `from` to `to` have `style`, and the marks at its two sides hide.
+priv fn push_pair(from: u64, inside: u64, outside: u64, to: u64, style: u32, mut out: Vec<rubric.Range>) {
+    out.push(rubric.Range { from: inside, to: outside, style })
+    out.push(rubric.Range { from, to: inside, style: MARK, hides: true, near_from: from, near_to: to })
+    out.push(rubric.Range { from: outside, to, style: MARK, hides: true, near_from: from, near_to: to })
+}
+
+priv fn inline(text: str, from: u64, to: u64, mut out: Vec<rubric.Range>) {
+    let line: [u8] = text
+    let runs: Vec<Run> = []
+    let brackets: Vec<Bracket> = []
+    let at = from
+    while at < to {
+        let c = line[at]
+        let next = at + 1
+        if c == '\\' && next < to && is_mark(line[next]) {
+            out.push(rubric.Range { from: at, to: next, style: MARK, hides: true, near_from: at, near_to: at + 2 })
+            next += 1
+        } else if c == '`' {
+            next = code(line, at, to, mut out)
+        } else if c == '*' || c == '_' || c == '~' {
+            next = at + run(line, at)
+            if next > to { next = to }
+            runs.push(run_of(text, from, at, next, to))
+        } else if c == '[' {
+            let end = note_link(line, at, to, mut out)
+            if end == at { brackets.push(Bracket { at, runs: runs.len() }) } else { next = end }
+        } else if c == ']' {
+            if brackets.try_pop() is .Some(bracket) {
+                let end = after_address(line, at + 1, to)
+                if end > at + 1 && at > bracket.at + 1 {
+                    push_emphasis(mut runs, bracket.runs, mut out)
+                    let start = if bracket.at > from && line[bracket.at - 1] == '!' { bracket.at - 1 } else { bracket.at }
+                    push_pair(start, bracket.at + 1, at, end, LINK, mut out)
+                    // A link cannot be inside another one.
+                    if start == bracket.at { brackets.clear() }
+                    next = end
+                }
+            }
+        } else if c == '<' {
+            let end = std.bytes.find_byte(line, at, to, '>')
+            if end < to && is_address(line, at + 1, end) {
+                push_pair(at, at + 1, end, end + 1, LINK, mut out)
+                next = end + 1
+            }
+        } else if c == 'h' || c == 'w' {
+            next = bare_link(line, from, at, to, if brackets.is_empty() { '<' } else { ']' }, mut out)
+        }
+        at = next
+    }
+    push_emphasis(mut runs, 0, mut out)
+}
+
+/// What a backslash can go before.
+priv fn is_mark(c: u8) -> bool { c > ' ' && c < 0x7f && !std.text.is_ascii_alnum(c) }
+
+priv fn code(line: [u8], at: u64, to: u64, mut out: Vec<rubric.Range>) -> u64 {
+    let size = run(line, at)
+    let inside = at + size
+    let end = inside
+    while end < to {
+        if line[end] != '`' {
+            end += 1
+            continue
+        }
+        let closing = run(line, end)
+        if closing == size && end + size <= to {
+            push_pair(at, inside, end, end + size, CODE, mut out)
+            return end + size
+        }
+        end += closing
+    }
+    if inside < to { inside } else { to }
+}
+
+/// `[[note]]`, or `[[note|what is read]]`. Answers where it ends, or `at` if it is not one.
+priv fn note_link(line: [u8], at: u64, to: u64, mut out: Vec<rubric.Range>) -> u64 {
+    if at + 1 >= to || line[at + 1] != '[' { return at }
+    let end = std.bytes.find_byte(line, at, to, ']')
+    if end + 1 >= to || line[end + 1] != ']' || end == at + 2 { return at }
+    if std.bytes.find_byte(line, at + 2, end, '[') < end { return at }
+    let bar = std.bytes.find_byte(line, at + 2, end, '|')
+    let inside = if bar > at + 2 && bar + 1 < end { bar + 1 } else { at + 2 }
+    push_pair(at, inside, end, end + 2, LINK, mut out)
+    end + 2
+}
+
+/// Where `(address "title")` ends, or `from` if it is not there.
+priv fn after_address(line: [u8], from: u64, to: u64) -> u64 {
+    if from >= to || line[from] != '(' { return from }
+    let at = after_blanks(line, from + 1)
+    if at < to && line[at] == '<' {
+        at += 1
+        while at < to && line[at] != '>' {
+            if line[at] == '<' { return from }
+            at += if line[at] == '\\' { 2 } else { 1 }
+        }
+        at += 1
+    } else {
+        let depth: u64 = 0
+        while at < to && line[at] > ' ' {
+            if line[at] == '(' { depth += 1 }
+            if line[at] == ')' {
+                if depth == 0 { break }
+                depth -= 1
+            }
+            at += if line[at] == '\\' && at + 1 < to && is_mark(line[at + 1]) { 2 } else { 1 }
+        }
+        if depth > 0 { return from }
+    }
+    let end = after_blanks(line, at)
+    if end > at && end < to && (line[end] == '"' || line[end] == '\'' || line[end] == '(') {
+        let last = if line[end] == '(' { ')' } else { line[end] }
+        end += 1
+        while end < to && line[end] != last { end += if line[end] == '\\' { 2 } else { 1 } }
+        end = after_blanks(line, end + 1)
+    }
+    if end < to && line[end] == ')' { end + 1 } else { from }
+}
+
+/// Whether it is an address with its scheme, like "https:".
+priv fn is_address(line: [u8], from: u64, to: u64) -> bool {
+    let colon = std.bytes.find_byte(line, from, to, ':')
+    if colon == to || colon < from + 2 || colon > from + 32 || !std.text.is_ascii_alpha(line[from]) { return false }
+    for i in from..colon {
+        if !std.text.is_ascii_alnum(line[i]) && line[i] != '+' && line[i] != '-' && line[i] != '.' { return false }
+    }
+    for i in colon..to {
+        if line[i] <= ' ' || line[i] == '<' { return false }
+    }
+    true
+}
+
+priv fn starts(line: [u8], at: u64, to: u64, word: str) -> bool {
+    at + word.len() < to && std.slice.eq(line[at..at + word.len()], word)
+}
+
+/// An address that is written with nothing around, up to `stop`. What ends a sentence is not of it.
+priv fn bare_link(line: [u8], from: u64, at: u64, to: u64, stop: u8, mut out: Vec<rubric.Range>) -> u64 {
+    if at > from && (std.text.is_ascii_alnum(line[at - 1]) || line[at - 1] >= 0x80) { return at + 1 }
+    if !starts(line, at, to, "https://") && !starts(line, at, to, "http://") && !starts(line, at, to, "www.") { return at + 1 }
+    let end = at
+    let depth: i64 = 0
+    while end < to && line[end] > ' ' && line[end] != '<' && line[end] != stop {
+        if line[end] == '(' { depth += 1 }
+        if line[end] == ')' { depth -= 1 }
+        end += 1
+    }
+    loop {
+        let last = line[end - 1]
+        if last == ')' && depth < 0 { depth += 1 } else if !ends_sentence(last) { break }
+        end -= 1
+    }
+    out.push(rubric.Range { from: at, to: end, style: LINK })
+    end
+}
+
+priv fn ends_sentence(c: u8) -> bool {
+    c is '.' | ',' | ':' | ';' | '!' | '?' | '*' | '_' | '~' | '"' | '\'' | ']'
+}
+
+@derive(Copy, Eq) priv enum Beside { Blank, Sign, Letter }
+
+priv fn beside(text: str, at: u64) -> Beside {
+    let c = std.text.decode_char(text, at).c
+    if std.text.is_whitespace(c) { .Blank } else if std.text.is_alphanumeric(c) { .Letter } else { .Sign }
+}
+
+/// Whether a run can open or close is told by what is at its sides. Between letters "_" does nothing.
+priv fn run_of(text: str, start: u64, from: u64, to: u64, end: u64) -> Run {
+    let line: [u8] = text
+    let before = if from == start { Beside.Blank } else { beside(text, std.text.char_start_before(text, from)) }
+    let after = if to == end { Beside.Blank } else { beside(text, to) }
+    let left = after != .Blank && (after == .Letter || before != .Letter)
+    let right = before != .Blank && (before == .Letter || after != .Letter)
+    let letter = line[from]
+    let is_word = letter == '_' && left && right
+    let is_strike = letter != '~' || to - from == 2
+    Run { from, to, letter, size: to - from, opens: is_strike && left && (!is_word || before == .Sign), closes: is_strike && right && (!is_word || after == .Sign) }
+}
+
+/// Joins each run that closes with the nearest one that opens, from `first` on, and forgets them.
+priv fn push_emphasis(mut runs: Vec<Run>, first: u64, mut out: Vec<rubric.Range>) {
+    let closing = first
+    while closing < runs.len() {
+        let opening = if runs[closing].closes && runs[closing].from < runs[closing].to { opener(runs, first, closing) } else { closing }
+        if opening == closing {
+            closing += 1
+            continue
+        }
+        let inside = runs[opening].to
+        let outside = runs[closing].from
+        let is_double = inside - runs[opening].from >= 2 && runs[closing].to - outside >= 2
+        let size = if is_double { 2 } else { 1 }
+        let style = if runs[closing].letter == '~' { STRIKE } else if is_double { BOLD } else { ITALIC }
+        push_pair(inside - size, inside, outside, outside + size, style, mut out)
+        runs[opening].to = inside - size
+        runs[closing].from = outside + size
+        for i in opening + 1..closing { runs[i].to = runs[i].from }
+    }
+    while runs.len() > first { let _ = runs.try_pop() }
+}
+
+/// If one of two runs both opens and closes, their sizes cannot add up to a multiple of 3 unless both are one.
+priv fn opener(runs: Vec<Run>, first: u64, closing: u64) -> u64 {
+    let c = runs[closing]
+    for back in 1..=closing - first {
+        let o = runs[closing - back]
+        let is_odd = (o.closes || c.opens) && (o.size + c.size) % 3 == 0 && !(o.size % 3 == 0 && c.size % 3 == 0)
+        if o.letter == c.letter && o.opens && o.from < o.to && !is_odd { return closing - back }
+    }
+    closing
+}

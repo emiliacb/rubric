@@ -1,0 +1,185 @@
+/// Finds the marks of Markdown in a line, as CommonMark and GitHub say, and the links between notes. What is inside a line ends in that line.
+namespace markdown
+
+/// The names of the styles, from the lowest bit on.
+pub const STYLES: str = "heading-1 heading-2 heading-3 heading-4 heading-5 heading-6 quote fence rule bold italic strike code link mark bullet number task done"
+
+priv const HEADING: u32 = 1
+priv const QUOTE: u32 = 1 << 6
+priv const FENCE: u32 = 1 << 7
+priv const RULE: u32 = 1 << 8
+priv const BOLD: u32 = 1 << 9
+priv const ITALIC: u32 = 1 << 10
+priv const STRIKE: u32 = 1 << 11
+priv const CODE: u32 = 1 << 12
+priv const LINK: u32 = 1 << 13
+priv const MARK: u32 = 1 << 14
+priv const BULLET: u32 = 1 << 15
+priv const NUMBER: u32 = 1 << 16
+priv const TASK: u32 = 1 << 17
+priv const DONE: u32 = 1 << 18
+
+// What a line leaves to the next one: 0, `WORDS`, or a fence that is open, with its size from `SIZE` on.
+priv const OPEN: u32 = 1
+priv const WORDS: u32 = 2
+priv const TILDES: u32 = 4
+priv const QUOTED: u32 = 8
+priv const SIZE: u32 = 16
+
+pub fn finder() -> rubric.Finder { rubric.Finder { next, find, joins: is_in_fence } }
+
+pub fn next(line: [u8], state: u32) -> u32 { block(line, state).next }
+
+pub fn find(text: str, state: u32) -> rubric.Found {
+    let b = block(text, state)
+    if b.from < b.to { inline(text, b.from, b.to, mut b.ranges) }
+    rubric.Found { style: b.style, ranges: move b.ranges }
+}
+
+/// Whether the line is of the fence that is open. One in a quote ends with it.
+priv fn is_in_fence(line: [u8], state: u32) -> bool {
+    if state & OPEN == 0 { return false }
+    let at = after_blanks(line, 0)
+    state & QUOTED == 0 || at < line.len() && line[at] == '>'
+}
+
+/// What the start of a line says of all of it. From `from` to `to` are its words.
+priv struct Block { style: u32, ranges: Vec<rubric.Range>, from: u64, to: u64, next: u32 }
+
+priv fn is_blank(c: u8) -> bool { c == ' ' || c == '\t' }
+
+priv fn after_blanks(line: [u8], from: u64) -> u64 {
+    let at = from
+    while at < line.len() && is_blank(line[at]) { at += 1 }
+    at
+}
+
+/// How many times the letter of `from` is repeated there.
+priv fn run(line: [u8], from: u64) -> u64 {
+    let at = from
+    while at < line.len() && line[at] == line[from] { at += 1 }
+    at - from
+}
+
+/// A mark that is seen while the selection touches the line.
+priv fn line_mark(line: [u8], from: u64, to: u64) -> rubric.Range {
+    rubric.Range { from, to, style: MARK, hides: true, near_from: 0, near_to: line.len() }
+}
+
+priv fn block(line: [u8], state: u32) -> Block {
+    let b = Block { style: 0, ranges: [], from: 0, to: line.len(), next: 0 }
+    let at = after_blanks(line, 0)
+    let in_quote = false
+    while at < line.len() && line[at] == '>' {
+        let after = if at + 1 < line.len() && is_blank(line[at + 1]) { at + 2 } else { at + 1 }
+        b.ranges.push(line_mark(line, at, after))
+        b.style |= QUOTE
+        in_quote = true
+        at = after_blanks(line, after)
+    }
+    if is_in_fence(line, state) {
+        in_fence(line, at, state, mut b)
+        return b
+    }
+    let is_plain = !in_quote
+    // No rule starts before it. It is looked for once and not in each item, which are many in a long line.
+    let other = at
+    while at < line.len() {
+        if at >= other {
+            other = after_letter(line, at)
+            if is_rule(line, at, other) { break }
+        }
+        let after = list(line, at, mut b)
+        if after == at { break }
+        is_plain = false
+        at = after
+    }
+    b.from = at
+    if at == line.len() { return b }
+    let size = run(line, at)
+    let after = at + size
+    if line[at] == '#' && size <= 6 && (after == line.len() || is_blank(line[after])) {
+        heading(line, at, size, mut b)
+    } else if is_rule(line, at, after_letter(line, at)) && !(is_plain && line[at] == '-' && state & WORDS != 0) {
+        b.style |= RULE
+        b.ranges.push(line_mark(line, at, line.len()))
+        b.from = line.len()
+    } else if size >= 3 && (line[at] == '~' || line[at] == '`' && std.bytes.find_byte(line, after, line.len(), '`') == line.len()) {
+        b.style |= FENCE
+        b.ranges.push(line_mark(line, at, line.len()))
+        b.from = line.len()
+        b.next = OPEN | (if line[at] == '~' { TILDES } else { 0 }) | (if in_quote { QUOTED } else { 0 }) | size.to_u32() * SIZE
+    } else if is_plain { b.next = WORDS }
+    b
+}
+
+priv fn in_fence(line: [u8], at: u64, state: u32, mut b: Block) {
+    b.style |= FENCE
+    b.from = line.len()
+    b.next = state
+    let letter = if state & TILDES != 0 { '~' } else { '`' }
+    if at == line.len() || line[at] != letter { return }
+    let size = run(line, at)
+    if size < (state / SIZE).to_u64() || after_blanks(line, at + size) < line.len() { return }
+    b.ranges.push(line_mark(line, at, line.len()))
+    b.next = 0
+}
+
+/// The words of a heading can have marks after them too.
+priv fn heading(line: [u8], at: u64, size: u64, mut b: Block) {
+    b.style |= HEADING << (size - 1).to_u32()
+    b.from = after_blanks(line, at + size)
+    b.ranges.push(line_mark(line, at, b.from))
+    let end = line.len()
+    while end > b.from && is_blank(line[end - 1]) { end -= 1 }
+    let words = end
+    while words > b.from && line[words - 1] == '#' { words -= 1 }
+    if words == end || words > b.from && !is_blank(line[words - 1]) { return }
+    while words > b.from && is_blank(line[words - 1]) { words -= 1 }
+    b.to = words
+    b.ranges.push(line_mark(line, words, line.len()))
+}
+
+/// Where something comes that is neither a blank nor the letter of `from`.
+priv fn after_letter(line: [u8], from: u64) -> u64 {
+    let at = from
+    while at < line.len() && (line[at] == line[from] || is_blank(line[at])) { at += 1 }
+    at
+}
+
+/// Three or more of "-", "*" or "_", and nothing else. `other` is what `after_letter` says.
+priv fn is_rule(line: [u8], at: u64, other: u64) -> bool {
+    let letter = line[at]
+    if other < line.len() || letter != '-' && letter != '*' && letter != '_' { return false }
+    let count: u64 = 0
+    for i in at..line.len() { if line[i] == letter { count += 1 } }
+    count >= 3
+}
+
+/// Answers where the words of an item start, or `at` if there is none.
+priv fn list(line: [u8], at: u64, mut b: Block) -> u64 {
+    let c = line[at]
+    let end = at
+    while end < line.len() && end < at + 9 && std.text.is_ascii_digit(line[end]) { end += 1 }
+    let is_bullet = c == '-' || c == '*' || c == '+'
+    if !is_bullet && (end == at || end == line.len() || line[end] != '.' && line[end] != ')') { return at }
+    end += 1
+    if end < line.len() && !is_blank(line[end]) { return at }
+    let after = after_blanks(line, end)
+    let has_task = after + 3 < line.len() && line[after] == '[' && line[after + 2] == ']' && is_blank(line[after + 3])
+    let ticked = has_task && (line[after + 1] == 'x' || line[after + 1] == 'X')
+    let is_task = ticked || has_task && line[after + 1] == ' '
+    let words = if is_task { after_blanks(line, after + 3) } else { after }
+    if !is_bullet {
+        b.ranges.push(rubric.Range { from: at, to: end, style: NUMBER })
+    } else if is_task {
+        b.ranges.push(rubric.Range { from: at, to: after, style: MARK, hides: true, near_from: at, near_to: after + 3 })
+    } else {
+        b.ranges.push(rubric.Range { from: at, to: end, style: BULLET, hides: true, near_from: at, near_to: end })
+    }
+    if is_task {
+        b.ranges.push(rubric.Range { from: after, to: after + 3, style: TASK | (if ticked { DONE } else { 0 }), hides: true, near_from: at, near_to: after + 3 })
+        if ticked { b.ranges.push(rubric.Range { from: words, to: line.len(), style: DONE }) }
+    }
+    words
+}
