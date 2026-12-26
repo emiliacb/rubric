@@ -35,7 +35,7 @@ editor.replace(from, to, "[[a note]]"); // two bytes, and the text that goes the
 editor.close();
 ```
 
-`core` can be a `WebAssembly.Module` too.
+`core` can be a `WebAssembly.Module` too. With `height: auto; overflow: visible` the note is as high as its text, and what scrolls around it moves to keep the cursor seen. `scroll-padding` there says how much is covered, as by a header that stays.
 
 In a window, `Field::new("note", &text, markdown::style)`, as in `window/src/main.rs`. `field.shows_marks` and `field::replace` do the same there, and `HasField::text_changed` is called when the text is another one. `field.theme` has the font, the size, the height of a line, the padding and the colors. Inside a page of the app that scrolls, `field.scroller` is the key of what scrolls, and the field is as high as its text. The colors and the sizes of a page are variables of CSS, like `--rubric-accent` and `--markdown-heading-1`.
 
