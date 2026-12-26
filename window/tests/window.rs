@@ -369,6 +369,32 @@ fn the_line_breaks_that_are_not_touched_keep_their_bytes() {
 }
 
 #[test]
+fn a_table_has_its_columns_in_line() {
+    let text = "| Name | What it does |\n|------|:-:|\n| **A longer name** | `code` and a [link](https://a.b) |\n| | A very long text that has to fold because it does not fit in what is left of the line, with *italics* too |\n| x | y |\n\nAfter";
+    let mut person = Person::new("");
+    person.window.state_mut().field = Field::new("note", text, markdown::style);
+    person.window.update(|_, tx| tx.blur());
+    person.window.step_frames(3).unwrap();
+    person.picture("window-table.png");
+    // The same side is the first letter of the second column in each line.
+    for (y, word) in [(33.0, "What"), (87.0, "`code"), (114.0, "A very"), (168.0, "y |")] {
+        person.window.state_mut().field.note.select(0, 0);
+        person.press_at(170.0, y, 1);
+        let at = person.note().2;
+        assert!(text[at..].starts_with(word), "{word}: {at}");
+        person.window.update(|_, tx| tx.blur());
+        person.window.step_frames(3).unwrap();
+    }
+    person.press_at(280.0, 87.0, 1);
+    assert_eq!(person.window.state_mut().links, ["https://a.b"]);
+    // Down from the line above goes in the table, and shows it as it is written.
+    person.press_at(100.0, 220.0, 1);
+    person.key("up");
+    person.key("up");
+    assert!(text[..person.note().2].ends_with("| x | y |") || text[..person.note().2].ends_with("| x"));
+}
+
+#[test]
 fn the_app_knows_where_the_keys_go() {
     let mut person = Person::new("one");
     assert_eq!(person.window.state_mut().focus, [true]);
