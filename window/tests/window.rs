@@ -1,9 +1,10 @@
 //! The note in a window without a screen: the same keys as in the page, and what is drawn.
 use rubric_window::field::{self, Field, HasField, view};
 use rubric_window::markdown;
+use rubric_window::style::{Colors, Theme};
 use rune::rune_json::{Value, parse_owned};
 use rune::tooling::{HeadlessStepper, HeadlessStepperConfig};
-use rune::{App, AppSpec, Ime, Key, KeyEvent, Mods, Tx};
+use rune::{App, AppSpec, Cx, El, Ime, Key, KeyEvent, Mods, ScrollSpec, Tx};
 
 struct Ui {
     field: Field,
@@ -23,6 +24,13 @@ impl HasField for Ui {
     }
 }
 
+/// Only the field, or a page that scrolls and has the field between other things.
+fn page(ui: &Ui, cx: &mut Cx<Ui>) -> El {
+    let field = view(ui, cx);
+    let Some(key) = ui.field.scroller else { return field };
+    rune::col().key(key).w_full().h_full().scroll(ScrollSpec::default()).child(rune::el().h(100.0)).child(field).child(rune::el().key("end").h(100.0))
+}
+
 struct Person {
     window: HeadlessStepper<Ui>,
 }
@@ -33,7 +41,7 @@ impl Person {
     }
 
     fn with(text: &str, dark: bool) -> Self {
-        let app = App::new(AppSpec::new("test", (800.0, 600.0), || Ui { field: Field::new("note", "", markdown::style), changes: 0 }, view)).on_ime(field::ime::<Ui>);
+        let app = App::new(AppSpec::new("test", (800.0, 600.0), || Ui { field: Field::new("note", "", markdown::style), changes: 0 }, page)).on_ime(field::ime::<Ui>);
         let mut window = HeadlessStepper::new(app, HeadlessStepperConfig { size: Some((800.0, 600.0)), scale: 2.0, dark, ..Default::default() }).unwrap();
         window.state_mut().field = Field::new("note", text, markdown::style);
         window.step_frame().unwrap();
@@ -114,8 +122,8 @@ impl Person {
         (0..field.note.lines.len()).map(|line| field.seen(line)).collect::<Vec<_>>().join("\n")
     }
 
-    /// Where the element of a line starts.
-    fn top_of(&mut self, line: usize) -> f32 {
+    /// How high the middle of a line is.
+    fn middle_of(&mut self, line: usize) -> f32 {
         let id = self.window.state_mut().field.note.lines[line].id;
         self.window.runtime_mut().find(&id.to_string()).unwrap().1
     }
@@ -241,12 +249,12 @@ fn a_note_of_a_megabyte_is_written_in() {
 fn the_other_lines_do_not_move_when_marks_show() {
     for line in ["# a", "## a", "### a", "#### a", "##### a", "###### a #", "a **b** _c_ ~~d~~ `e` [f](g) [[h]] \\*", "> a", ">", "- a", "- [ ] a", "- [x] **a**", "1. a", "---", "```", "# `a` *b*", "<https://a.b>"] {
         let mut person = Person::new(&format!("x\n{line}\nend"));
-        let top = person.top_of(2);
+        let top = person.middle_of(2);
         person.key("down");
         person.key("cmd+left");
         for at in 0..=line.len() {
             assert_eq!(person.note().2, at + 2, "{line}");
-            assert_eq!(person.top_of(2), top, "{line} at {at}");
+            assert_eq!(person.middle_of(2), top, "{line} at {at}");
             person.key("right");
         }
     }
@@ -309,6 +317,47 @@ fn the_app_knows_that_the_text_changed() {
         does(&mut person);
         assert_eq!(person.window.state_mut().changes, changes, "{index}");
     }
+}
+
+#[test]
+fn a_field_with_no_scroll_moves_the_page_around_it() {
+    let mut person = Person::new("");
+    person.window.update(|ui, _| {
+        ui.field = Field::new("note", &"some **words**\n".repeat(200), markdown::style);
+        ui.field.scroller = Some("page");
+    });
+    person.window.step_frames(2).unwrap();
+    assert_eq!(person.middle_of(0), 133.5);
+    let runtime = person.window.runtime_mut();
+    runtime.pointer_down(300.0, 160.0);
+    runtime.pointer_up(300.0, 160.0);
+    person.window.step_frames(2).unwrap();
+    assert_eq!(person.note().2, 29);
+    for keys in [vec!["down"; 50], vec!["cmd+down"], vec!["up"; 30], vec!["cmd+up"], vec!["cmd+down", "enter", "enter"]] {
+        for key in &keys {
+            person.key(key);
+        }
+        person.window.step_frames(3).unwrap();
+        let (_, y) = person.window.runtime_mut().find("cursor").unwrap();
+        assert!((13.0..=587.0).contains(&y), "{keys:?}: {y}");
+    }
+    assert_eq!(person.note().2, person.note().0.len());
+}
+
+#[test]
+fn the_app_says_the_size_and_the_colors() {
+    let mut person = Person::new("one\ntwo\n- [ ] three\n`four`");
+    let colors = |dark| Colors { back: rune::Color::srgb(0x0012_3456), ..Colors::new(dark) };
+    person.window.update(|ui, _| ui.field.theme = Theme { size: 14.0, height: 2.0, padding: 5.0, colors, ..Theme::default() });
+    person.window.step_frames(2).unwrap();
+    assert_eq!([person.middle_of(0), person.middle_of(1), person.middle_of(2)], [19.0, 47.0, 75.0]);
+    person.press_at(700.0, 47.0, 1);
+    assert_eq!(person.note().2, 7);
+    person.key("up");
+    assert_eq!(person.note().2, 3);
+    let picture = person.window.read_rgba_buffer().unwrap();
+    assert_eq!(picture.bytes[..3], [0x12, 0x34, 0x56]);
+    person.picture("window-theme.png");
 }
 
 #[test]

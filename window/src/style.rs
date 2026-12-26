@@ -1,5 +1,25 @@
 //! What a style can change of a text, and the colors that all of them share.
 use rune::Color;
+use rune::tok::Family;
+
+/// What the app says of all the text.
+#[derive(Clone, Copy)]
+pub struct Theme {
+    pub font: Family,
+    pub size: f32,
+    /// How many times the size of its text a line is high.
+    pub height: f32,
+    /// The space around the text.
+    pub padding: f32,
+    /// The colors when the system is dark, and when it is not.
+    pub colors: fn(bool) -> Colors,
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self { font: Family::Sans, size: 18.0, height: 1.5, padding: 20.0, colors: Colors::new }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct Colors {
