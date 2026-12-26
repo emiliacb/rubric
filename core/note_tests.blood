@@ -58,16 +58,21 @@ fn now(n: Note) -> str {
 
 fn bytes(s: str) -> std.bytes.Bytes { clean(s) ?? std.bytes.Bytes.new() }
 
-/// A plugin made up for the tests: lines with only "%" open and close a block, and what is in "()" has a style and hides its marks.
-fn blocks() -> Finder { Finder { next: block_after, find: block_in } }
+/// A plugin made up for the tests: lines with only "%" open and close a block, one that starts with "!" is out of it, and what is in "()" has a style and hides its marks.
+fn blocks() -> Finder { Finder { next: block_after, find: block_in, joins: is_in_block } }
 
-fn block_after(line: [u8], state: u32) -> u32 { if line.len == 1 && line[0] == '%' { 1 - state } else { state } }
+fn block_after(line: [u8], state: u32) -> u32 {
+    if line.len == 1 && line[0] == '%' { 1 - state } else if is_in_block(line, state) { 1 } else { 0 }
+}
+
+fn is_in_block(line: [u8], state: u32) -> bool { state == 1 && (line.len == 0 || line[0] != '!') }
 
 fn block_in(line: str, state: u32) -> Found {
     if line == "%" { return Found { style: 4, ranges: [Range { from: 0, to: 1, hides: true, near_from: 0, near_to: 1 }] } }
     let from = std.bytes.find_byte(line, 0, line.len, '(')
     let to = std.bytes.find_byte(line, from, line.len, ')')
-    if state == 1 || to == line.len { return Found { style: state * 4, ranges: [] } }
+    let is_in = is_in_block(line, state)
+    if is_in || to == line.len { return Found { style: if is_in { 4 } else { 0 }, ranges: [] } }
     let ranges: Vec<Range> = [Range { from, to: to + 1, style: 1 }]
     for at in [from, to] { ranges.push(Range { from: at, to: at + 1, style: 2, hides: true, near_from: from, near_to: to + 1 }) }
     Found { style: 0, ranges: move ranges }
@@ -220,6 +225,7 @@ test "the marks of lines that go together are seen together" {
     let .Some(change) = n.insert(bytes("")) else { return }
     n.follow(change, blocks())
     assert seen(n, 1, 9, 0, 0) == "0:\n0:<(>b1<)>\n0:c\n4:<%>\n4:d\n"
+    assert seen(note("%\nb\n!(c)\nd"), 0, 4, 2, 2) == "4:%\n4:b\n0:!<(>c1<)>\n0:d\n"
 }
 
 test "a very long line is seen as it is written" {
