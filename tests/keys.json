@@ -1,0 +1,18 @@
+[
+  {"name":"accents and emoji are one letter each","do":[{"type":"hola ñandú é👩‍👩‍👧x"},{"key":"left"},{"key":"left"},{"key":"backspace"},{"type":"\nok"}],"text":"hola ñandú \nok👩‍👩‍👧x","at":[16,16]},
+  {"name":"an accent in two parts and a flag are erased whole","do":[{"type":"aé🇦🇷🇺🇾"},{"key":"backspace"},{"key":"backspace"},{"type":"o"},{"key":"left"},{"key":"backspace"}],"text":"ao","at":[1,1]},
+  {"name":"words","do":[{"type":"one two  three"},{"key":"alt+left"},{"key":"alt+left"},{"key":"alt+backspace"},{"key":"alt+right"},{"type":"!"},{"key":"alt+delete"}],"text":"two!","at":[4,4]},
+  {"name":"lines","do":[{"type":"one\ntwo three"},{"key":"cmd+left"},{"type":"-"},{"key":"cmd+right"},{"type":"-"},{"key":"left"},{"key":"cmd+backspace"}],"text":"one\n-","at":[4,4]},
+  {"name":"lines are joined and split","do":[{"type":"ab\ncd"},{"key":"cmd+left"},{"key":"backspace"},{"key":"right"},{"key":"enter"},{"key":"left"},{"key":"delete"},{"type":"_"}],"text":"abc_d","at":[4,4]},
+  {"name":"what is selected is replaced, and comes back selected","do":[{"type":"one two"},{"key":"alt+shift+left"},{"type":"x"},{"key":"cmd+z"}],"text":"one two","at":[7,4]},
+  {"name":"undo and redo","do":[{"type":"one two"},{"key":"cmd+z"},{"key":"cmd+z"},{"key":"cmd+shift+z"},{"type":"."},{"key":"cmd+shift+z"}],"text":"one.","at":[4,4]},
+  {"name":"a letter leaves the selection at its side","do":[{"type":"abcd"},{"key":"shift+left"},{"key":"shift+left"},{"key":"left"},{"type":"<"},{"key":"shift+right"},{"key":"right"},{"type":">"}],"text":"ab<c>d","at":[5,5]},
+  {"name":"up and down keep the column","do":[{"type":"aaaa\naaaa\naaaa"},{"key":"left"},{"key":"left"},{"key":"up"},{"key":"up"},{"type":"1"},{"key":"left"},{"key":"shift+down"},{"type":"2"}],"text":"aa2aa\naaaa","at":[3,3]},
+  {"name":"up in the first line and down in the last one go to the end of it","do":[{"type":"ab\ncd"},{"key":"left"},{"key":"down"},{"type":"."},{"key":"up"},{"key":"up"},{"type":"."}],"text":".ab\ncd.","at":[1,1]},
+  {"name":"all of it is selected","do":[{"type":"one\ntwo"},{"key":"cmd+a"},{"type":"new"}],"text":"new","at":[3,3]},
+  {"name":"a dead key","do":[{"type":"caf"},{"compose":["´","é"]},{"type":"s"},{"key":"cmd+z"},{"key":"cmd+shift+z"}],"text":"cafés","at":[6,6]},
+  {"name":"what is composed in several steps","do":[{"type":"a b"},{"key":"left"},{"compose":["k","か","かn","かん","漢"]},{"type":"."}],"text":"a 漢.b","at":[6,6]},
+  {"name":"what is composed replaces what is selected","do":[{"type":"one two"},{"key":"alt+shift+left"},{"compose":["´","é"]},{"type":"z"}],"text":"one éz","at":[7,7]},
+  {"name":"what is composed replaces several lines","do":[{"type":"one\ntwo"},{"key":"alt+shift+left"},{"key":"shift+left"},{"compose":["´","é"]},{"type":"z"}],"text":"oneéz","at":[6,6]},
+  {"name":"what is copied has all the text","do":[{"type":"a ñ\nb"},{"key":"cmd+a"},{"key":"cmd+c"},{"key":"right"},{"key":"cmd+v"},{"key":"shift+left"},{"key":"cmd+x"},{"key":"cmd+v"},{"key":"cmd+v"}],"text":"a ñ\nba ñ\nbb","at":[13,13]}
+]

@@ -1,0 +1,45 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Rubric</title>
+<link rel="stylesheet" href="/web/rubric.css">
+<style>
+  body { margin: 0; font: 18px/27px system-ui; }
+  #note { height: 100vh; padding: 20px; box-sizing: border-box; }
+</style>
+<div id="note"></div>
+<script type="module">
+  import { createEditor } from "/web/rubric.js";
+
+  const { Instance } = WebAssembly;
+  let core;
+  let id;
+  WebAssembly.Instance = function (module) {
+    core = { ...new Instance(module).exports };
+    const { rubric_open } = core;
+    core.rubric_open = (at, size) => (id = rubric_open(at, size));
+    return { exports: core };
+  };
+  /** The text that the core has, without the copy of the page. */
+  window.coreText = () => {
+    const size = Number(core.rubric_size(id));
+    const at = core.blood_alloc(size || 1, 16) >>> 0;
+    core.rubric_read(id, 0, at, size);
+    return new TextDecoder().decode(new Uint8Array(core.memory.buffer, at, size));
+  };
+  /** The next text that is written comes from an address that cannot be, which is a trap. */
+  window.breakNext = () => {
+    const { rubric_insert } = core;
+    core.rubric_insert = (note, at, size, ...rest) => rubric_insert(note, 0, size, ...rest);
+  };
+  window.start = async (text) => {
+    window.editor?.close();
+    const root = document.createElement("div");
+    root.id = "note";
+    document.querySelector("#note").replaceWith(root);
+    window.editor = await createEditor(root, { core: "/dist/rubric.wasm", text });
+    window.note = window.editor.note;
+    root.focus();
+  };
+  await start("");
+  window.ready = true;
+</script>
