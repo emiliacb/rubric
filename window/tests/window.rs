@@ -1,0 +1,203 @@
+//! The note in a window without a screen: the same keys as in the page, and what is drawn.
+use rubric_window::field::{Field, HasField, view};
+use rune::rune_json::{Value, parse_owned};
+use rune::tooling::{HeadlessStepper, HeadlessStepperConfig};
+use rune::{App, AppSpec, Ime, Key, KeyEvent, Mods, Tx};
+
+struct Ui {
+    field: Field,
+}
+
+impl HasField for Ui {
+    fn field(&self) -> &Field {
+        &self.field
+    }
+    fn field_mut(&mut self) -> &mut Field {
+        &mut self.field
+    }
+}
+
+struct Person {
+    window: HeadlessStepper<Ui>,
+}
+
+impl Person {
+    fn new(text: &str) -> Self {
+        let app = App::new(AppSpec::new("test", (800.0, 600.0), || Ui { field: Field::new("note", "") }, view)).on_ime(|ui: &mut Ui, event: &Ime, tx: &mut Tx| ui.field.ime(event, tx));
+        let mut window = HeadlessStepper::new(app, HeadlessStepperConfig { size: Some((800.0, 600.0)), scale: 2.0, ..Default::default() }).unwrap();
+        window.state_mut().field = Field::new("note", text);
+        window.step_frame().unwrap();
+        window.update(|_, tx| tx.focus("note", false));
+        window.step_frames(2).unwrap();
+        Self { window }
+    }
+
+    fn press(&mut self, key: Key, mods: Mods) {
+        self.window.runtime_mut().key(KeyEvent { key, mods });
+        self.window.step_frame().unwrap();
+    }
+
+    fn key(&mut self, name: &str) {
+        let mut mods = Mods::NONE;
+        let mut names: Vec<&str> = name.split('+').collect();
+        let last = names.pop().unwrap();
+        for held in names {
+            match held {
+                "cmd" => mods.cmd = true,
+                "alt" => mods.alt = true,
+                "shift" => mods.shift = true,
+                _ => panic!("{held}"),
+            }
+        }
+        let key = match last {
+            "left" => Key::Left,
+            "right" => Key::Right,
+            "up" => Key::Up,
+            "down" => Key::Down,
+            "backspace" => Key::Backspace,
+            "delete" => Key::Delete,
+            "enter" => Key::Enter,
+            letter => Key::Command(letter.chars().next().unwrap()),
+        };
+        self.press(key, mods);
+    }
+
+    fn write(&mut self, text: &str) {
+        for letter in text.chars() {
+            self.press(if letter == '\n' { Key::Enter } else { Key::Text(letter.to_string()) }, Mods::NONE);
+        }
+    }
+
+    fn compose(&mut self, steps: &[Value]) {
+        let (last, before) = steps.split_last().unwrap();
+        for text in before.iter().filter_map(Value::as_str) {
+            self.window.runtime_mut().ime(Ime::Preedit(text.into(), Some((text.len(), text.len())), Vec::new()));
+            self.window.step_frame().unwrap();
+        }
+        self.window.runtime_mut().ime(Ime::Commit(last.as_str().unwrap().into()));
+        self.window.step_frame().unwrap();
+    }
+
+    fn press_at(&mut self, x: f32, y: f32, clicks: u32) {
+        for _ in 0..clicks {
+            self.window.runtime_mut().pointer_down(x, y);
+            self.window.runtime_mut().pointer_up(x, y);
+        }
+        self.window.step_frame().unwrap();
+    }
+
+    /// Leaves in dist/ what is seen, to look at it.
+    fn picture(&mut self, name: &str) {
+        self.window.step_frames(3).unwrap();
+        let picture = self.window.read_rgba_buffer().unwrap();
+        let png = rune::encode_png_rgba8(picture.width, picture.height, &picture.bytes).unwrap();
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../dist");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(name), png).unwrap();
+    }
+
+    fn note(&mut self) -> (String, usize, usize) {
+        let note = &self.window.state_mut().field.note;
+        (note.text(), note.anchor, note.head)
+    }
+}
+
+#[test]
+fn the_keys_do_the_same_as_in_the_page() {
+    let cases = parse_owned(include_str!("../../tests/keys.json")).unwrap();
+    for case in cases.as_array().unwrap() {
+        let name = case.get("name").and_then(Value::as_str).unwrap();
+        let mut person = Person::new("");
+        for step in case.get("do").and_then(Value::as_array).unwrap() {
+            if let Some(text) = step.get("type").and_then(Value::as_str) {
+                person.write(text);
+            } else if let Some(key) = step.get("key").and_then(Value::as_str) {
+                person.key(key);
+            } else {
+                person.compose(step.get("compose").and_then(Value::as_array).unwrap());
+            }
+        }
+        let at: Vec<usize> = case.get("at").and_then(Value::as_array).unwrap().iter().map(|at| at.as_u64().unwrap() as usize).collect();
+        assert_eq!(person.note(), (case.get("text").and_then(Value::as_str).unwrap().into(), at[0], at[1]), "{name}");
+    }
+}
+
+#[test]
+fn the_mouse_puts_the_cursor_and_selects() {
+    let mut person = Person::new("one two\n\nthree ñandú four");
+    person.press_at(700.0, 33.0, 1);
+    assert_eq!(person.note().2, 7);
+    person.press_at(100.0, 60.0, 1);
+    assert_eq!(person.note().2, 8);
+    person.press_at(100.0, 87.0, 2);
+    let (text, anchor, head) = person.note();
+    assert_eq!(&text[anchor.min(head)..anchor.max(head)], "ñandú");
+    person.press_at(100.0, 500.0, 1);
+    assert_eq!(person.note().2, text.len());
+    let runtime = person.window.runtime_mut();
+    runtime.pointer_down(700.0, 33.0);
+    runtime.pointer_move(400.0, 60.0);
+    runtime.pointer_move(700.0, 87.0);
+    runtime.pointer_up(700.0, 87.0);
+    person.window.step_frame().unwrap();
+    assert_eq!((person.note().1, person.note().2), (7, text.len()));
+    person.picture("window-selected.png");
+}
+
+#[test]
+fn up_and_down_go_by_the_lines_that_are_seen() {
+    let folded = "some words ".repeat(20);
+    let mut person = Person::new(&folded);
+    person.key("down");
+    let (_, _, head) = person.note();
+    assert!(head > 40 && head < 120, "{head}");
+    person.key("up");
+    assert_eq!(person.note().2, 0);
+    for _ in 0..9 {
+        person.key("down");
+    }
+    assert_eq!(person.note().2, folded.len());
+}
+
+#[test]
+fn the_cursor_is_seen_in_a_line_that_is_taller_than_the_window() {
+    let mut person = Person::new(&format!("{}\n{}", "one\n".repeat(100), "some words ".repeat(500)));
+    for (key, low, high) in [("cmd+down", 400.0, 600.0), ("cmd+left", 0.0, 200.0), ("cmd+up", 0.0, 100.0), ("cmd+down", 400.0, 600.0)] {
+        person.key(key);
+        person.window.step_frames(2).unwrap();
+        let (_, y) = person.window.runtime_mut().find("cursor").unwrap();
+        assert!(y > low && y < high, "{key}: {y}");
+    }
+}
+
+#[test]
+fn what_is_composed_is_seen_before_it_is_in_the_text() {
+    let mut person = Person::new("A note with accents: ñandú, café\nand emoji 👩‍👩‍👧 🇦🇷, in a line that is long enough to be folded in two because the window is not so wide as it is\n\nlast ");
+    person.key("cmd+down");
+    person.window.runtime_mut().ime(Ime::Preedit("´".into(), Some((2, 2)), Vec::new()));
+    person.window.step_frame().unwrap();
+    assert!(person.note().0.ends_with("last "));
+    person.picture("window-composed.png");
+}
+
+#[test]
+fn a_note_of_a_megabyte_is_written_in() {
+    let line = "Some words of a note, with **bold** ones and ñ.";
+    let mut person = Person::new(&vec![line; 21_400].join("\n"));
+    let middle = person.window.state_mut().field.note.byte_of(10_000, 4);
+    person.window.state_mut().field.note.select(middle, middle);
+    let mut times = Vec::new();
+    for _ in 0..100 {
+        let start = std::time::Instant::now();
+        person.write("a");
+        times.push(start.elapsed().as_secs_f32() * 1000.0);
+    }
+    times.sort_by(f32::total_cmp);
+    println!("a key in 1 MB: {:.1} ms in the middle, {:.1} ms at worst", times[50], times[99]);
+    assert_eq!(person.window.state_mut().field.note.lines[10_000].text, format!("Some{}{}", "a".repeat(100), &line[4..]));
+    person.key("enter");
+    person.write("b");
+    let (_, y) = person.window.runtime_mut().find("cursor").unwrap();
+    assert!(y > 13.0 && y < 587.0, "the line of the cursor is cut: {y}");
+    person.picture("window-megabyte.png");
+}

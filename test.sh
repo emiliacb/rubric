@@ -9,3 +9,5 @@ export PATH="$HOME/.blood/bin:$PATH"
 mkdir -p dist
 (cd core && blood build rubric --release --target wasm32-unknown-unknown --emit cdylib -o ../dist/rubric.wasm)
 bun test ./tests
+
+(cd window && CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-../dist/target}" cargo test --release)
