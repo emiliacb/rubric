@@ -18,12 +18,17 @@ namespace rubric
 /// `style` is the one of all the line. If a link is inside another one it goes first.
 pub struct Found { pub style: u32, pub ranges: Vec<Range>, pub links: Vec<Link> }
 
+/// What the Enter key writes, in the place of what is from `from` to the cursor.
+pub struct Enter { pub from: u64, pub text: std.bytes.Bytes }
+
 /// What a plugin gives. Each line gets the number that the one before left, and the first one gets 0.
 @derive(Copy) pub struct Finder {
     pub next: fn([u8], u32) -> u32
     pub find: fn(str, u32) -> Found
     /// Whether a line goes with the one before, so that what hides in them is seen together.
     pub joins: fn([u8], u32) -> bool
+    /// What Enter does with the cursor in a byte of a line.
+    pub enter: fn([u8], u32, u64) -> Enter
 }
 
 @derive(Copy, Eq) priv struct Line { size: u64, state: u32 }
@@ -93,6 +98,19 @@ pub fn Note.follow(mut n: Note, change: Change, finder: Finder) {
         n.lines[i + 1].state = state
         at += size + 1
     }
+}
+
+/// Writes a line break, and what the plugin adds to it or takes away.
+pub fn Note.enter(mut n: Note, finder: Finder) -> Option<Change> {
+    let at = n.start()
+    let to = n.end()
+    let p = line_at(n, at)
+    let line = n.lines[p.line]
+    let enter = finder.enter
+    let written = copy_of(n.text.view_range(p.start, p.start + line.size))
+    let done = enter(written.view_of(), line.state, at - p.start)
+    let from = p.start + done.from
+    n.replace(from, to, done.text, if from == at { Kind.Typed } else { Kind.Other })
 }
 
 /// How `count` lines look from `first` on, with the selection from `from` to `to`. If `from` is after `to` there is none.

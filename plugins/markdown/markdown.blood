@@ -26,7 +26,10 @@ priv const TILDES: u32 = 4
 priv const QUOTED: u32 = 8
 priv const SIZE: u32 = 16
 
-pub fn finder() -> rubric.Finder { rubric.Finder { next, find, joins: is_in_fence } }
+/// The highest number that an item can have.
+priv const LAST: u64 = 999_999_999
+
+pub fn finder() -> rubric.Finder { rubric.Finder { next, find, joins: is_in_fence, enter } }
 
 pub fn next(line: [u8], state: u32) -> u32 { block(line, state).next }
 
@@ -45,7 +48,8 @@ priv fn is_in_fence(line: [u8], state: u32) -> bool {
 }
 
 /// What the start of a line says of all of it. From `from` to `to` are its words.
-priv struct Block { style: u32, ranges: Vec<rubric.Range>, from: u64, to: u64, next: u32 }
+/// The marks of quotes end in `quote`, the last item starts in `item`, and what is in it in `inside`.
+priv struct Block { style: u32, ranges: Vec<rubric.Range>, from: u64, to: u64, next: u32, quote: u64, item: u64, inside: u64 }
 
 priv fn is_blank(c: u8) -> bool { c == ' ' || c == '\t' }
 
@@ -68,16 +72,20 @@ priv fn line_mark(line: [u8], from: u64, to: u64) -> rubric.Range {
 }
 
 priv fn block(line: [u8], state: u32) -> Block {
-    let b = Block { style: 0, ranges: [], from: 0, to: line.len(), next: 0 }
+    let b = Block { style: 0, ranges: [], from: 0, to: line.len(), next: 0, quote: 0, item: 0, inside: 0 }
     let at = after_blanks(line, 0)
     let in_quote = false
-    while at < line.len() && line[at] == '>' {
+    let has_quotes = state & OPEN == 0 || state & QUOTED != 0
+    while has_quotes && at < line.len() && line[at] == '>' {
         let after = if at + 1 < line.len() && is_blank(line[at + 1]) { at + 2 } else { at + 1 }
         b.ranges.push(line_mark(line, at, after))
         b.style |= QUOTE
         in_quote = true
         at = after_blanks(line, after)
     }
+    b.quote = at
+    b.item = at
+    b.inside = at
     if is_in_fence(line, state) {
         in_fence(line, at, state, mut b)
         return b
@@ -93,6 +101,8 @@ priv fn block(line: [u8], state: u32) -> Block {
         let after = list(line, at, mut b)
         if after == at { break }
         is_plain = false
+        b.item = at
+        b.inside = after
         at = after
     }
     b.from = at
@@ -112,6 +122,37 @@ priv fn block(line: [u8], state: u32) -> Block {
         b.next = OPEN | (if line[at] == '~' { TILDES } else { 0 }) | (if in_quote { QUOTED } else { 0 }) | size.to_u32() * SIZE
     } else if is_plain { b.next = WORDS }
     b
+}
+
+/// A list, a quote and the space before code go on in the next line. An item or a quote without words goes away.
+priv fn enter(line: [u8], state: u32, at: u64) -> rubric.Enter {
+    let b = block(line, state)
+    let text = std.bytes.Bytes.new()
+    let is_code = b.style & FENCE != 0
+    let is_quote = b.style & QUOTE != 0
+    let is_item = !is_code && b.item < b.inside && is_blank(line[b.inside - 1])
+    let start = if is_item || is_code { b.inside } else { b.quote }
+    if at < start || !is_item && !is_code && !is_quote {
+        text.push_byte('\n')
+        return rubric.Enter { from: at, text: move text }
+    }
+    if !is_code && after_blanks(line, start) == line.len() {
+        return rubric.Enter { from: if is_item && is_quote { b.quote } else { 0 }, text: move text }
+    }
+    text.push_byte('\n')
+    text.push_bytes(line[..b.quote])
+    let mark = if is_item { b.item } else { start }
+    for i in b.quote..mark { text.push_byte(if is_blank(line[i]) { line[i] } else { ' ' }) }
+    let rest = mark
+    let number: u64 = 0
+    while rest < start && std.text.is_ascii_digit(line[rest]) {
+        number = number * 10 + (line[rest] - '0').to_u64()
+        rest += 1
+    }
+    if rest > mark { text.push_bytes("${if number < LAST { number + 1 } else { number }}") }
+    // Only the letter of a task that is done can be there.
+    for i in rest..start { text.push_byte(if line[i] is 'x' | 'X' { ' ' } else { line[i] }) }
+    rubric.Enter { from: at, text: move text }
 }
 
 priv fn in_fence(line: [u8], at: u64, state: u32, mut b: Block) {
