@@ -26,7 +26,7 @@ const TILDES: u32 = 4
 const QUOTED: u32 = 8
 const SIZE: u32 = 16
 
-pub fn finder() -> rubric.Finder { rubric.Finder { next, find } }
+pub fn finder() -> rubric.Finder { rubric.Finder { next, find, joins: is_in_fence } }
 
 pub fn next(line: [u8], state: u32) -> u32 { block(line, state).next }
 
@@ -34,6 +34,13 @@ pub fn find(text: str, state: u32) -> rubric.Found {
     let b = block(text, state)
     if b.from < b.to { inline(text, b.from, b.to, mut b.ranges) }
     rubric.Found { style: b.style, ranges: move b.ranges }
+}
+
+/// Whether the line is of the fence that is open. One in a quote ends with it.
+fn is_in_fence(line: [u8], state: u32) -> bool {
+    if state & OPEN == 0 { return false }
+    let at = after_blanks(line, 0)
+    state & QUOTED == 0 || at < line.len && line[at] == '>'
 }
 
 /// What the start of a line says of all of it. From `from` to `to` are its words.
@@ -70,12 +77,18 @@ priv fn block(line: [u8], state: u32) -> Block {
         in_quote = true
         at = after_blanks(line, after)
     }
-    if state & OPEN != 0 && (in_quote || state & QUOTED == 0) {
+    if is_in_fence(line, state) {
         in_fence(line, at, state, mut b)
         return b
     }
     let is_plain = !in_quote
-    while at < line.len && !is_rule(line, at) {
+    // No rule starts before it. It is looked for once and not in each item, which are many in a long line.
+    let other = at
+    while at < line.len {
+        if at >= other {
+            other = after_letter(line, at)
+            if is_rule(line, at, other) { break }
+        }
         let after = list(line, at, mut b)
         if after == at { break }
         is_plain = false
@@ -87,7 +100,7 @@ priv fn block(line: [u8], state: u32) -> Block {
     let after = at + size
     if line[at] == '#' && size <= 6 && (after == line.len || is_blank(line[after])) {
         heading(line, at, size, mut b)
-    } else if is_rule(line, at) && !(is_plain && line[at] == '-' && state & WORDS != 0) {
+    } else if is_rule(line, at, after_letter(line, at)) && !(is_plain && line[at] == '-' && state & WORDS != 0) {
         b.style = b.style | RULE
         b.ranges.push(line_mark(line, at, line.len))
         b.from = line.len
@@ -127,14 +140,19 @@ priv fn heading(line: [u8], at: u64, size: u64, mut b: Block) {
     b.ranges.push(line_mark(line, words, line.len))
 }
 
-/// Three or more of "-", "*" or "_", and nothing else.
-priv fn is_rule(line: [u8], at: u64) -> bool {
+/// Where something comes that is neither a blank nor the letter of `from`.
+priv fn after_letter(line: [u8], from: u64) -> u64 {
+    let at = from
+    while at < line.len && (line[at] == line[from] || is_blank(line[at])) { at += 1 }
+    at
+}
+
+/// Three or more of "-", "*" or "_", and nothing else. `other` is what `after_letter` says.
+priv fn is_rule(line: [u8], at: u64, other: u64) -> bool {
     let letter = line[at]
-    if letter != '-' && letter != '*' && letter != '_' { return false }
+    if other < line.len || letter != '-' && letter != '*' && letter != '_' { return false }
     let count = 0u64
-    for i in at..line.len {
-        if line[i] == letter { count += 1 } else if !is_blank(line[i]) { return false }
-    }
+    for i in at..line.len { if line[i] == letter { count += 1 } }
     count >= 3
 }
 

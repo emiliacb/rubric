@@ -101,6 +101,8 @@ test "links" {
         ("<https://a.b/c> <a>", "<<>{link https://a.b/c}<>> <a>"),
         ("(see https://a.b/c_d_(e)), www.f.g.", "(see {link https://a.b/c_d_(e)}), {link www.f.g}."),
         ("xhttps://a https://", "xhttps://a https://"),
+        ("[https://a.b](https://a.b)", "<[>{link https://a.b}<](https://a.b)>"),
+        ("[see https://a.b] www.c.d", "[see {link https://a.b}] {link www.c.d}"),
     ]) == ""
 }
 
@@ -153,8 +155,19 @@ test "a mark is seen while the cursor touches what it marks" {
         (6, "heading-1: <bullet -> {mark # }a {mark **}{bold b}{mark **}"),
     ]
     for (at, expected) in cases { assert seen(text, at, at) == expected }
+    // The last line is out of the quote, and so of its fence.
+    let quote = seen("> ```\n> a\nb **c** d\n> e **f**", 8, 8)
+    assert quote == "quote+fence: {mark > ```}\nquote+fence: {mark > }a\nb <**>{bold c}<**> d\nquote: <> >e <**>{bold f}<**>"
     assert seen("- [x] a", 4, 4) == "{mark - }{task+done [x]} {done a}"
     assert seen("- [x] a", 6, 6) == "<- ><task [x]> {done a}"
+}
+
+test "a line with very many items is read at once" {
+    let text = ""
+    for _ in 0..500_000 { text.push("- ") }
+    text.push("x")
+    // It would take minutes if all of the line were read again in each item.
+    assert next(text, 0) == 0
 }
 
 test "random lines never break it" (seed: u64) {
