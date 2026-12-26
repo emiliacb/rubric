@@ -49,7 +49,7 @@ export async function openBrowser() {
   }
   async function type(text) {
     for (const { segment } of new Intl.Segmenter().segment(text)) {
-      if (segment === "\n") await key("enter");
+      if (segment === "\n") await key("shift+enter"); // enter would go on with a list
       else if (/^[ -~]$/.test(segment)) await key(segment);
       else await cdp("Input.insertText", { text: segment });
     }

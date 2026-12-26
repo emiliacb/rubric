@@ -37,6 +37,8 @@ editor.close();
 
 A press on a link calls `onLink` with its address as it is written, or with the page of a `[[page]]`. It opens nothing alone. If the cursor is in the link, or its marks are always seen, a press puts the cursor there, and cmd+click calls `onLink`; alt+click always puts the cursor in it. The arrows do too. To select with the mouse, start beside the link or hold alt.
 
+Enter goes on with a list or a quote, and ends it in an item without words. Shift+Enter only breaks the line.
+
 `core` can be a `WebAssembly.Module` too. With `height: auto; overflow: visible` the note is as high as its text, and what scrolls around it moves to keep the cursor seen. `scroll-padding` there says how much is covered, as by a header that stays.
 
 In a window, `Field::new("note", &text, markdown::style)`, as in `window/src/main.rs`. `field.shows_marks` and `field::replace` do the same there, and `HasField::text_changed` is called when the text is another one, `HasField::link_pressed` as `onLink`, and `HasField::focus_changed` when the field gets the keys or loses them. `field.theme` has the font, the size, the height of a line, the padding, and the colors for light and dark, which can change at any time. Inside a page of the app that scrolls, `field.scroller` is the key of what scrolls, and the field is as high as its text. The colors and the sizes of a page are variables of CSS, like `--rubric-accent` and `--markdown-heading-1`.

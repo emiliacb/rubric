@@ -94,7 +94,7 @@ impl Person {
 
     fn write(&mut self, text: &str) {
         for letter in text.chars() {
-            self.press(if letter == '\n' { Key::Enter } else { Key::Text(letter.to_string()) }, Mods::NONE);
+            self.press(if letter == '\n' { Key::Enter } else { Key::Text(letter.to_string()) }, Mods { shift: letter == '\n', ..Mods::NONE });
         }
     }
 
