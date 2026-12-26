@@ -29,3 +29,5 @@ Each one arrives with its first file.
 - `tests/`: the cases that both have to pass
 
 `tests/previews/pages.json` has pages and the card that each one gives. `body` is the page, or `base64` when it is not UTF-8. `card` has only what the page says: nothing else may be shown.
+
+`tests/previews/sizes.json` has the size that each picture gets: whole inside the place of a `card`, or of a photo in a `note`, and never bigger than it is.
