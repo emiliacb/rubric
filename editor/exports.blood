@@ -1,6 +1,6 @@
 /// What a page and a window call. A call answers `DONE`, `REFUSED` if it cannot be done and changed nothing, or 0 if the note is lost.
 /// A trap also answers 0, and it loses the note: who calls keeps a copy of the text and opens it again.
-namespace rubric
+namespace editor
 
 const DONE: u32 = 1
 const REFUSED: u32 = 2
@@ -8,38 +8,38 @@ const REFUSED: u32 = 2
 /// Answers 0 if the text is not UTF-8.
 @export("rubric_open")
 pub fn open(text: [u8]) -> u64 {
-    let .Some(cleaned) = clean(text) else { return 0 }
-    std.hot.box_new_shared(Note.new(move cleaned))
+    let .Some(cleaned) = rubric.clean(text) else { return 0 }
+    std.hot.box_new_shared(rubric.Note.new(move cleaned))
 }
 
 @export("rubric_close")
-pub fn close(note: u64) -> bool { std.hot.try_box_drop<Note>(note) }
+pub fn close(note: u64) -> bool { std.hot.try_box_drop<rubric.Note>(note) }
 
 /// How many bytes the text has, or -1 if the note is lost.
 @export("rubric_size")
 pub fn size(note: u64) -> i64 {
-    std.hot.try_with_box<Note, i64>(note) { n => n.text.len().to_i64() } ?? -1
+    std.hot.try_with_box<rubric.Note, i64>(note) { n => n.text.len().to_i64() } ?? -1
 }
 
 /// Fills `out` with the text that starts at `from`.
 @export("rubric_read")
 pub fn read(note: u64, from: u32, mut out: [u8]) -> u32 {
-    let .Some(n) = std.hot.try_box_take<Note>(note) else { return 0 }
+    let .Some(n) = std.hot.try_box_take<rubric.Note>(note) else { return 0 }
     let to = from.to_u64() + out.len
     let fits = to <= n.text.len()
     if fits { let _ = std.slice.copy_bytes(mut out, n.text.view_range(from.to_u64(), to)) }
-    let _ = std.hot.try_box_put<Note>(note, move n)
+    let _ = std.hot.try_box_put<rubric.Note>(note, move n)
     if fits { DONE } else { REFUSED }
 }
 
 /// Does `f` and fills `out` with where the text changed, how many bytes went away, how many came, and the selection: its anchor and its head.
-priv fn act(note: u64, mut out: [u32], f: |mut Note| -> Option<Change>) -> u32 {
+priv fn act(note: u64, mut out: [u32], f: |mut rubric.Note| -> Option<rubric.Change>) -> u32 {
     if out.len < 5 { return REFUSED }
-    let .Some(n) = std.hot.try_box_take<Note>(note) else { return 0 }
+    let .Some(n) = std.hot.try_box_take<rubric.Note>(note) else { return 0 }
     let done = f(mut n)
     out[3] = n.anchor.to_u32()
     out[4] = n.head.to_u32()
-    let _ = std.hot.try_box_put<Note>(note, move n)
+    let _ = std.hot.try_box_put<rubric.Note>(note, move n)
     let .Some(change) = done else { return REFUSED }
     out[0] = change.at.to_u32()
     out[1] = change.removed.to_u32()
@@ -47,16 +47,16 @@ priv fn act(note: u64, mut out: [u32], f: |mut Note| -> Option<Change>) -> u32 {
     DONE
 }
 
-const NOTHING: Change = Change { at: 0, removed: 0, added: 0 }
+const NOTHING: rubric.Change = rubric.Change { at: 0, removed: 0, added: 0 }
 
-priv fn unit_of(unit: u32) -> Unit {
+priv fn unit_of(unit: u32) -> rubric.Unit {
     match unit { 0 => .Letter, 1 => .Word, 2 => .Line, _ => .All }
 }
 
 /// Writes the text in the place of what is selected.
 @export("rubric_insert")
 pub fn insert(note: u64, text: [u8], mut out: [u32]) -> u32 {
-    let .Some(added) = clean(text) else { return REFUSED }
+    let .Some(added) = rubric.clean(text) else { return REFUSED }
     act(note, mut out) { mut n => n.insert(added) }
 }
 

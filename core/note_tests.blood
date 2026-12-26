@@ -7,6 +7,8 @@ const LETTERS: [(str, bool); 12] = [
 ]
 const LINE: u64 = 9
 
+const UNITS: [Unit; 4] = [.Letter, .Word, .Line, .All]
+
 /// A note without anything clever: a list of letters, and places that count them.
 struct Naive { letters: Vec<u64>, anchor: u64, head: u64 }
 
@@ -77,12 +79,12 @@ test "random edits do the same as a naive note" (seed: u64) {
             }
             1 | 2 => {
                 let extend = r.below(2) == 0
-                n.move_by(unit_of(unit.to_u32()), forward, extend)
+                n.move_by(UNITS[unit], forward, extend)
                 naive.head = if unit == 0 && !extend && low != high { if forward { high } else { low } } else { naive.step(unit, forward) }
                 if !extend { naive.anchor = naive.head }
             }
             3 | 4 => {
-                let _ = n.erase(unit_of(unit.to_u32()), forward)
+                let _ = n.erase(UNITS[unit], forward)
                 let other = if low != high { naive.anchor } else { naive.step(unit, forward) }
                 if other == naive.head { other = naive.step(0, forward) }
                 if other < naive.head { naive.replace(other, naive.head, []) } else { naive.replace(naive.head, other, []) }
