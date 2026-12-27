@@ -79,6 +79,8 @@ export class Editor {
   #root;
   #onChange;
   #onEnter;
+  /** Whether alt, ctrl or cmd is held. Enter is given to the program only alone. */
+  #isHeld = false;
   #onLink;
   #pictureOf;
   /** The addresses of the pictures that did not arrive. They are seen as links. */
@@ -534,7 +536,8 @@ export class Editor {
 
   #input(event) {
     if (event.isComposing) return;
-    if (this.#composing && event.inputType === "insertReplacementText") return event.preventDefault(); // Safari corrects what is composed just before it ends
+    // Safari corrects what is composed just before it ends, and Enter is for what is composed.
+    if (this.#composing && /^insert(ReplacementText|Paragraph)$/.test(event.inputType)) return event.preventDefault();
     this.#recover();
     event.preventDefault();
     this.#take();
@@ -548,7 +551,7 @@ export class Editor {
     else if (type === "historyRedo") this.#draw(note.redo());
     else if (type.startsWith("delete")) this.#draw(note.erase(/Line/.test(type) ? LINE : /Word/.test(type) ? WORD : LETTER, type.endsWith("Forward")));
     else if (type === "insertParagraph") {
-      if (!this.#onEnter()) this.#draw(note.enter());
+      if (this.#isHeld || !this.#onEnter()) this.#draw(note.enter());
     }
     else {
       const text = type === "insertLineBreak" ? "\n" : event.data ?? event.dataTransfer?.getData("text/plain");
@@ -557,6 +560,7 @@ export class Editor {
   }
 
   #key(event) {
+    this.#isHeld = event.altKey || event.ctrlKey || event.metaKey;
     if (event.isComposing) return;
     this.#recover();
     const { key, altKey, ctrlKey, metaKey, shiftKey } = event;
