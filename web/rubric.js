@@ -1,5 +1,6 @@
 /** The editor in a page. The browser gives the cursor, the selection and what the keyboard composes; the core has the text, and what is seen is drawn again from it. */
 import { ALL, LETTER, LINE, Note, WORD } from "./note.js";
+import { Options } from "./options.js";
 
 const PART = 100; // lines drawn together, so the browser skips the ones that are not seen
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -66,12 +67,12 @@ function pastHidden(line, at) {
 }
 
 /**
- * @param {{ core: string | URL | WebAssembly.Module, text?: string, marks?: boolean, onChange?: () => void, onLink?: (text: string) => void, picture?: (address: string) => { src: string, width?: number, height?: number } | string | null }} options
- * `core` is rubric.wasm or its address, and with `marks` they are always seen. `onLink` gets the address of a link that is pressed, or the words between "[[" and "]]". `picture` says what is loaded for the address of a picture; without it none is.
+ * @param {{ core: string | URL | WebAssembly.Module, text?: string, marks?: boolean, onChange?: () => void, onLink?: (text: string) => void, picture?: (address: string) => { src: string, width?: number, height?: number } | string | null, request?: (method: string, path: string, body: unknown) => Promise<unknown> }} options
+ * `core` is rubric.wasm or its address, and with `marks` they are always seen. `onLink` gets the address of a link that is pressed, or the words between "[[" and "]]". `picture` says what is loaded for the address of a picture; without it none is. `request` asks a plugin and answers the JSON that it gives.
  */
-export async function createEditor(root, { core, text = "", marks = false, onChange = () => {}, onLink = null, picture = () => null }) {
+export async function createEditor(root, { core, text = "", marks = false, onChange = () => {}, onLink = null, picture = () => null, request = async () => [] }) {
   const module = core instanceof WebAssembly.Module ? core : await WebAssembly.compileStreaming(fetch(core));
-  return new Editor(root, new Note(module, text), { marks, onChange, onLink, picture });
+  return new Editor(root, new Note(module, text), { marks, onChange, onLink, picture, request });
 }
 
 export class Editor {
@@ -102,14 +103,24 @@ export class Editor {
   #isColumnLost = false;
   #dragging = false;
   #stop = new AbortController();
+  #options;
 
-  constructor(root, note, { marks, onChange, onLink, picture }) {
+  constructor(root, note, { marks, onChange, onLink, picture, request }) {
     this.#root = root;
     this.#marks = marks;
     this.#onChange = onChange;
     this.#onLink = onLink;
     this.#pictureOf = picture;
     this.note = note;
+    this.#options = new Options(root, note, {
+      request,
+      cursor: () => this.#cursor(),
+      write: (call) => {
+        this.#take();
+        this.#draw(call());
+      },
+      signal: this.#stop.signal,
+    });
     root.classList.add("rubric");
     root.contentEditable = "true";
     root.role = "textbox";
@@ -122,6 +133,7 @@ export class Editor {
       this.#take();
       this.#dress();
       if (!this.#pressing) this.#enter();
+      this.#options.look(false);
     });
     on(root, "focus", () => this.#dress());
     on(root, "blur", () => this.#dress());
@@ -196,6 +208,11 @@ export class Editor {
   set marks(marks) {
     this.#marks = marks;
     this.#dress();
+  }
+
+  /** Adds a plugin by its manifest, or throws why it cannot be used. */
+  addPlugin(manifest) {
+    this.#options.add(manifest);
   }
 
   /** Writes a text where the one between two bytes was, and leaves the cursor after it. */
@@ -458,7 +475,9 @@ export class Editor {
       this.#lines = [...this.#lines.slice(0, first), ...lines, ...this.#lines.slice(first + removed)];
     }
     this.#show();
-    if (change?.added) this.#onChange();
+    if (!change?.added) return;
+    this.#onChange();
+    this.#options.look(true);
   }
 
   /** What was in the page before something was composed, but the lines that the browser changed have to be drawn again. */

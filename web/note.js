@@ -16,6 +16,19 @@ function sizeOf(text) {
   return size;
 }
 
+/** Texts as the core reads the ones of a plugin: each one with a byte after it that no text has. */
+function fieldsOf(texts) {
+  if (texts.some((text) => typeof text !== "string")) throw new TypeError("something that has to be a text is not");
+  const fields = texts.map((text) => encoder.encode(text));
+  const all = new Uint8Array(fields.reduce((sum, { length }) => sum + length + 1, 0)).fill(0xff);
+  let at = 0;
+  for (const field of fields) {
+    all.set(field, at);
+    at += field.length + 1;
+  }
+  return all;
+}
+
 /** Where a place in bytes is as JavaScript counts. */
 function placeIn({ text, size }, byte) {
   if (size === text.length) return byte;
@@ -79,7 +92,7 @@ export class Note {
   }
 
   #with(text, use) {
-    const bytes = encoder.encode(text);
+    const bytes = typeof text === "string" ? encoder.encode(text) : text;
     const at = this.#core.blood_alloc(bytes.length || 1, 16) >>> 0;
     new Uint8Array(this.#core.memory.buffer).set(bytes, at);
     const result = use(at, bytes.length);
@@ -167,6 +180,39 @@ export class Note {
     }
   }
 
+  /** What a manifest says, as `question` and `choose` take it. It throws why if it cannot be used. */
+  manifestOf({ name, address, complete = [] }) {
+    const manifest = fieldsOf([name, address, ...complete.flatMap(({ starts, ends = "", route }) => [starts, ends, route])]);
+    let code;
+    const why = this.#fill(200, (out) => { code = this.#with(manifest, (at, size) => this.#core.rubric_check(at, size, out, 200)); });
+    if (code !== DONE) throw new Error(`The plugin ${name} cannot be added: ${decoder.decode(why.subarray(0, Math.max(code - 1, 0)))}`);
+    return manifest;
+  }
+
+  /** The path that a plugin is asked where the cursor is, or nothing. */
+  question(manifest) {
+    try {
+      let room = 1000;
+      for (;;) {
+        let size = 0;
+        const path = this.#fill(room, (out) => { size = this.#with(manifest, (at, length) => this.#core.rubric_question(this.#id, at, length, out, room)); });
+        if (size <= room) return decoder.decode(path.subarray(0, size));
+        room = size;
+      }
+    } catch (error) {
+      this.#openAgain(error);
+      return "";
+    }
+  }
+
+  /** The options of an answer. It throws if any of them is wrong. */
+  optionsOf(answer) {
+    const options = answer.map(({ title, text = "", insert = title }) => ({ title, text, insert }));
+    const count = this.#with(fieldsOf(options.flatMap(({ title, text, insert }) => [title, text, insert])), (at, size) => this.#core.rubric_options(at, size));
+    if (!count) throw new Error("an option is wrong");
+    return options.slice(0, count - 1);
+  }
+
   /** Says which lines are other ones: from `first`, `removed` went away and `added` came. It is null if nothing was done. */
   #act(call) {
     try {
@@ -228,6 +274,9 @@ export class Note {
   }
   replace(from, to, text) {
     return this.#act((core, id, out) => this.#with(text.toWellFormed(), (at, size) => core.rubric_replace(id, from, to, at, size, out, 5)));
+  }
+  choose(manifest, text) {
+    return this.#act((core, id, out) => this.#with(manifest, (from, length) => this.#with(text, (at, size) => core.rubric_choose(id, from, length, at, size, out, 5))));
   }
   select(anchor, head) {
     return this.#act((core, id, out) => core.rubric_select(id, anchor, head, out, 5));
