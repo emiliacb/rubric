@@ -1,6 +1,7 @@
 .rubric {
   --rubric-accent: light-dark(#2563eb, #7aa7ff);
   --rubric-quiet: light-dark(#8a8a8a, #8c8c8c);
+  --rubric-back: light-dark(#fff, #1c1c1c);
   --rubric-fill: light-dark(#f2f2f2, #262626);
   --rubric-line: light-dark(#dcdcdc, #3a3a3a);
   --rubric-cursor: var(--rubric-accent);
@@ -41,3 +42,27 @@
 .rubric img.sized { width: min(100%, var(--width) * 1px, var(--rubric-picture-height) * var(--width) / var(--height)); }
 .rubric :not(.hidden) > img { display: block; }
 .rubric img.late { opacity: 0; }
+
+/* What is completed. It is out of the note, and gets the colors and the font of it. */
+.rubric-options {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(24em, 100vw);
+  max-height: 16em;
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  border: 1px solid var(--rubric-line);
+  border-radius: 8px;
+  background: var(--rubric-back);
+  color: inherit;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.12);
+  cursor: default;
+}
+.rubric-options > div { display: flex; gap: 1em; justify-content: space-between; padding: 0.15em 0.6em; border-radius: 5px; }
+.rubric-options > div > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rubric-options small { flex: none; max-width: 40%; color: var(--rubric-quiet); }
+.rubric-options > [aria-selected="true"] { background: var(--rubric-fill); }
+@media (hover: hover) { .rubric-options > div:hover { background: var(--rubric-fill); } }

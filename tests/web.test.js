@@ -278,6 +278,136 @@ test("a picture is seen as it is written where the cursor is", async () => {
   expect((await both())[0]).toBe(text.replace("1-1.png", "1-1.pnsg"));
 });
 
+const LINKS = { name: "links", address: "/links", complete: [{ starts: "[[", ends: "]]", route: "GET /find?q=" }, { starts: "@", route: "GET /names?q=" }] };
+/** A page where each question waits in `asked` until the test answers it. The browser waits less than a person does. */
+const startOptions = (text) => browser.value(`start(${JSON.stringify(text)}, { request: (method, path, body) => new Promise((answer, fail) => asked.push({ said: [method, path, body], answer, fail })) }).then(() => {
+  window.asked = [];
+  const { setTimeout: wait } = window;
+  window.isFast ||= Boolean(window.setTimeout = (does, time) => wait(does, time === 5000 ? 100 : time));
+  editor.addPlugin(${JSON.stringify(LINKS)});
+})`);
+const answer = async (i, value) => {
+  await browser.value(`asked[${i}].answer(${typeof value === "string" ? value : JSON.stringify(value)})`);
+  await browser.value(FRAME);
+};
+const asked = () => browser.value("asked.map(({ said }) => said.join(' '))");
+/** The options that are seen, with "> " before the chosen one. */
+const options = () => browser.value(`[...document.querySelectorAll(".rubric-options:popover-open > div")].map((one) => (one.ariaSelected === "true" ? "> " : "") + [...one.children].map((part) => part.textContent).join(", "))`);
+
+test("a link is completed with what a plugin answers", async () => {
+  await startOptions("a  b");
+  await browser.key("right");
+  await browser.key("right");
+  await browser.type("[[tw o");
+  expect(await asked()).toEqual(["", "t", "tw", "tw%20", "tw%20o"].map((words) => `GET /links/find?q=${words} `));
+  expect(await options()).toEqual([]);
+  await answer(4, [{ title: "Two <b>", text: "in one", insert: "two" }, { title: "Three" }, { title: "Four" }]);
+  expect(await options()).toEqual(["> Two <b>, in one", "Three", "Four"]);
+  for (const key of ["down", "down", "down", "up", "up"]) await browser.key(key);
+  expect(await options()).toEqual(["Two <b>, in one", "> Three", "Four"]);
+  expect((await note()).at).toEqual([8, 8]);
+  await browser.key("enter");
+  expect(await options()).toEqual([]);
+  expect(await both()).toEqual(["a [[Three]] b", "a [[Three]] b"]);
+  expect((await note()).at).toEqual([11, 11]);
+  await browser.key("cmd+z");
+  expect((await note()).text).toBe("a [[tw o b");
+  expect(await browser.errors).toEqual([]);
+});
+
+test("the list is chosen with the mouse, and with a name that has no end", async () => {
+  await startOptions("");
+  await browser.type("hi @an");
+  await answer(2, [{ title: "Ann", insert: "ann" }, { title: "Andy", insert: "andy" }]);
+  const at = await browser.value('(({ left, top }) => [left + 5, top + 5])(document.querySelector(".rubric-options > :last-child").getBoundingClientRect())');
+  await mouse("mousePressed", at);
+  await mouse("mouseReleased", at);
+  await browser.value(FRAME);
+  expect((await note()).text).toBe("hi @andy");
+  expect(await options()).toEqual([]);
+  expect(await browser.value('document.activeElement.id')).toBe("note");
+  await browser.type(" @");
+  expect((await asked()).at(-1)).toBe("GET /links/names?q= ");
+});
+
+test("a list that is not there leaves the keys to the note", async () => {
+  await startOptions("");
+  await browser.type("[[a");
+  await browser.key("enter");
+  expect((await note()).text).toBe("[[a\n");
+  await answer(1, [{ title: "late" }]);
+  expect(await options()).toEqual([]);
+  await browser.type("[[b");
+  await answer(3, [{ title: "b" }]);
+  await browser.key("escape");
+  expect(await options()).toEqual([]);
+  await browser.type("c");
+  expect(await asked()).toHaveLength(4);
+  await browser.key("enter");
+  expect((await note()).text).toBe("[[a\n[[bc\n");
+  // To go by a question does not start it.
+  await browser.key("up");
+  await browser.value(FRAME);
+  expect(await asked()).toHaveLength(4);
+});
+
+test("an answer that is late, wrong or never comes changes nothing", async () => {
+  await startOptions("");
+  await browser.type("[[ab");
+  await answer(2, [{ title: "ab" }]);
+  await answer(1, [{ title: "a" }]);
+  expect(await options()).toEqual(["> ab"]);
+  const wrong = ["null", "undefined", "7", "'[]'", "{}", "[null]", "[{}]", "[{ title: 7 }]", "[{ title: '' }]", "[{ title: 'a', insert: null }]", "[{ title: 'a\\nb' }]", "[{ title: 'a'.repeat(2e6) }]", "(() => { const all = []; all[0] = all; return all; })()"];
+  for (const [i, one] of wrong.entries()) {
+    await browser.type("c");
+    await answer(3 + i, one);
+    expect(await options()).toEqual([]);
+  }
+  await browser.type("d");
+  await browser.value("asked.at(-1).fail(new Error('no'))");
+  await browser.value(FRAME);
+  expect(await options()).toEqual([]);
+  await browser.type("e");
+  await browser.value("new Promise((done) => setTimeout(done, 200))");
+  await answer((await asked()).length - 1, [{ title: "too late" }]);
+  expect(await options()).toEqual([]);
+  // What would close the link is not written.
+  await browser.type("f");
+  await answer((await asked()).length - 1, [{ title: "x]]y" }]);
+  await browser.key("enter");
+  expect((await note()).text).toBe(`[[ab${"c".repeat(wrong.length)}def`);
+  expect(await browser.errors).toEqual([]);
+});
+
+test("a core that breaks keeps the plugins, and a bad manifest is told", async () => {
+  await startOptions("");
+  await browser.type("[[a");
+  await browser.value("breakNext()");
+  await browser.type("b");
+  browser.errors.length = 0;
+  await browser.type("c");
+  await answer((await asked()).length - 1, [{ title: "abc" }]);
+  await browser.key("tab");
+  expect((await note()).text).toBe("[[abc]]");
+  const why = (manifest) => browser.value(`(() => { try { editor.addPlugin(${manifest}); return ""; } catch (error) { return error.message; } })()`);
+  expect(await why('{ name: "x", address: "/x", complete: [{ starts: "@", route: "POST /a" }] }')).toBe("The plugin x cannot be added: a route is not as GET /find?q=");
+  for (const one of ["null", "{}", '{ name: "x" }', '{ name: 7, address: "/x" }', '{ name: "x", address: "/x", complete: 7 }']) expect(await why(one)).not.toBe("");
+});
+
+test("what is composed is not asked until it ends, and the list goes away with the note", async () => {
+  await startOptions("");
+  await browser.type("[[");
+  await browser.cdp("Input.imeSetComposition", { text: "ni", selectionStart: 2, selectionEnd: 2 });
+  expect(await asked()).toHaveLength(1);
+  await browser.cdp("Input.insertText", { text: "你" });
+  await browser.value(FRAME);
+  expect((await asked()).at(-1)).toBe("GET /links/find?q=%E4%BD%A0 ");
+  await answer(1, [{ title: "你好" }]);
+  expect(await options()).toEqual(["> 你好"]);
+  await browser.value("editor.close()");
+  expect(await browser.value('document.querySelectorAll(".rubric-options").length')).toBe(0);
+});
+
 test("the files that are built are enough", async () => {
   const seen = await browser.value(`(async () => {
     const { createEditor } = await import("/dist/rubric.js");

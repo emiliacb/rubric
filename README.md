@@ -2,11 +2,11 @@
 
 A Markdown editor that shows the text as it will look: the marks hide when the cursor leaves them. It is for a web page and for a desktop window drawn with [Rune](https://github.com/anomalyco/rune). Both share the core, in [Blood](https://github.com/anomalyco/blood), and the plugins.
 
-**Markdown can be written in a page and in a window: headings, bold, italics, strike, code, quotes, lists, tasks, rules, links, tables and pictures. A task is not ticked with a press, and there are no other plugins.** Blood is pre-alpha, and Rubric is not for production.
+**Markdown can be written in a page and in a window: headings, bold, italics, strike, code, quotes, lists, tasks, rules, links, tables and pictures. A task is not ticked with a press, and there are no previews yet.** Blood is pre-alpha, and Rubric is not for production.
 
 ## The core and the plugins
 
-The core edits plain text and names no plugin. It will have five spaces where a plugin goes in, and has the first one:
+The core edits plain text and names no plugin. It will have five spaces where a plugin goes in, and has the first two:
 
 | Space | What a plugin gives | Who uses it |
 |---|---|---|
@@ -16,7 +16,7 @@ The core edits plain text and names no plugin. It will have five spaces where a 
 | Ask | a question, answered later | `links`, `previews`, `pictures` |
 | Command | an action, and its key | `markdown`, `previews`, `pictures` |
 
-A plugin is an address and a manifest in JSON, which says the spaces it fills, what starts it and its routes, like `GET /find?q=`. The core asks with one function that the app gives, `request(method, path, body)`, and gets JSON. It imports no plugin and runs no code of one, so a plugin can be in any language and is added with no build. It never draws and never depends on another one.
+A plugin is an address and a manifest in JSON, which says the spaces it fills, what starts it and its routes. The core asks with one function that the app gives, `request(method, path, body)`, and gets JSON. It imports no plugin and runs no code of one, so a plugin can be in any language and is added with no build. It never draws and never depends on another one.
 
 Only `markdown` is compiled with the editor, as a part of its own that the core does not name, because it is asked at each key and the marks have to hide with no wait. It gets a line and answers what has a style and what hides. The core passes its tests without its folder.
 
@@ -28,9 +28,9 @@ What Markdown does not do: emphasis over several lines, a heading underlined wit
 
 | File | Size | With gzip |
 |---|---:|---:|
-| `rubric.js` | 16.5 KB | 6.4 KB |
-| `rubric.wasm` | 120.3 KB | 42.8 KB |
-| `rubric.css` | 5.0 KB | 1.6 KB |
+| `rubric.js` | 21.0 KB | 8.1 KB |
+| `rubric.wasm` | 145.9 KB | 52.3 KB |
+| `rubric.css` | 6.1 KB | 2.0 KB |
 
 A window needs the crate in `window/`. It builds the core by itself, with the `blood` that is in the `PATH`.
 
@@ -38,7 +38,7 @@ In a page:
 
 ```js
 import { createEditor } from "./rubric.js";
-const editor = await createEditor(element, { core: "/rubric.wasm", text, onChange, onLink, picture });
+const editor = await createEditor(element, { core: "/rubric.wasm", text, onChange, onLink, picture, request });
 editor.note.text; // the text now
 editor.marks = true; // the marks are always seen, as in a source; false hides them again
 editor.replace(from, to, "[[a note]]"); // two bytes, and the text that goes there
@@ -48,6 +48,14 @@ editor.close();
 A press on a link calls `onLink` with its address as it is written, or with the page of a `[[page]]`. It opens nothing alone. If the cursor is in the link, or its marks are always seen, a press puts the cursor there, and cmd+click calls `onLink`; alt+click always puts the cursor in it. The arrows do too. To select with the mouse, start beside the link or hold alt.
 
 `picture(address)` says what is loaded for `![words](address)`: `{ src, width, height }`, only `src`, or `null` for nothing. Without it no note loads anything, and a picture is seen as a link, as one that does not arrive. With its size nothing moves when it arrives; without it, it gets a place of 16 by 9. It is seen below its words while the cursor is in them, and is at most `--rubric-picture-height` high.
+
+`editor.addPlugin(manifest)` adds a plugin at any time, or throws why it cannot:
+
+```json
+{ "name": "links", "address": "/links", "complete": [{ "starts": "[[", "ends": "]]", "route": "GET /find?q=" }] }
+```
+
+After `[[any wo`, `request("GET", "/links/find?q=any%20wo", null)` answers a promise of `[{ "title": "Any words", "text": "said beside it", "insert": "any-words" }]`. `insert` is what goes between the marks, or the title if it is not there. At most 100 options are seen. With no `ends`, as for `@`, the words end at a blank. What fails, or takes more than 5 seconds, shows no list. The list is `.rubric-options`, and takes the colors and the font of the note.
 
 Enter goes on with a list or a quote, and ends it in an item without words. Shift+Enter only breaks the line.
 
