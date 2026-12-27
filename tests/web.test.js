@@ -1052,3 +1052,25 @@ test("what is left drawn after random keys is the same as in a new page", async 
     expect({ steps, drawn: old }).toEqual({ steps, drawn: fresh });
   }
 });
+
+test("the program reads what is being composed, selects, and adds a line", async () => {
+  await start("one\n- two");
+  await browser.value("editor.select(8, 9)"); // the last letter
+  expect(await browser.value("editor.written")).toEqual({ text: "one\n- two", from: 8, to: 9 });
+  await browser.value("editor.select(9, 9)");
+  await browser.cdp("Input.imeSetComposition", { text: "ni", selectionStart: 2, selectionEnd: 2 });
+  expect(await browser.value("editor.written")).toEqual({ text: "one\n- twoni", from: 11, to: 11 });
+  expect(await browser.value("note.text")).toBe("one\n- two");
+  await browser.value("editor.enter()"); // what is composed is written first
+  expect(await browser.value("note.text")).toBe("one\n- twoni\n- ");
+  expect(await both()).toEqual(["one\n- twoni\n- ", "one\n- twoni\n- "]);
+  expect(browser.errors).toEqual([]);
+});
+
+test("the program can take a key before the note", async () => {
+  await start("one");
+  await browser.value('document.addEventListener("keydown", (event) => event.preventDefault(), { capture: true, once: true })');
+  await browser.key("Backspace");
+  expect(await browser.value("note.text")).toBe("one");
+  expect(browser.errors).toEqual([]);
+});

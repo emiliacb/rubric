@@ -765,6 +765,31 @@ fn person_with_message() -> Person {
 }
 
 #[test]
+fn what_the_app_writes_in_a_field_can_be_undone() {
+    let mut person = person_with_message();
+    person.write("ñ hi @a there");
+    person.window.update(|ui, tx| ui.field.amend("ñ hi @ana there", 10, tx));
+    let now = |person: &mut Person| (person.window.state_mut().field.note.text(), person.window.state_mut().field.note.head, person.window.state_mut().changes);
+    let changes = "ñ hi @a there".chars().count();
+    assert_eq!(now(&mut person), ("ñ hi @ana there".into(), 10, changes));
+    person.key("cmd+z");
+    assert_eq!(now(&mut person).0, "ñ hi @a there");
+}
+
+#[test]
+fn a_press_on_a_link_puts_the_cursor_where_links_are_not_opened() {
+    let mut person = person_with_message();
+    person.window.state_mut().field.opens_links = false;
+    person.write("see https://a.example/there now");
+    let (x, y) = person.window.runtime_mut().find("cursor").unwrap();
+    person.window.runtime_mut().pointer_down(x - 100.0, y);
+    person.window.runtime_mut().pointer_up(x - 100.0, y);
+    person.window.step_frames(2).unwrap();
+    assert!(person.window.state_mut().links.is_empty());
+    assert!((5..27).contains(&person.window.state_mut().field.note.head));
+}
+
+#[test]
 fn a_field_grows_from_one_line_up_to_a_limit() {
     let mut person = person_with_message();
     let height = |person: &mut Person| person.window.runtime_mut().find("place").unwrap().1 * 2.0;
