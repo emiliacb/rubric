@@ -76,7 +76,10 @@ export class Options {
     const isSame = this.#asked?.path === asked.path && this.#asked.plugin === asked.plugin;
     this.#asked = asked;
     if (isSame) this.#place();
-    else if (!this.#isShut) this.#ask(asked.path);
+    else if (!this.#isShut) {
+      this.#hide();
+      this.#ask(asked.path);
+    }
   }
 
   async #ask(path) {

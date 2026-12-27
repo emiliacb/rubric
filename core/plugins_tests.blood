@@ -55,10 +55,17 @@ test "what is chosen takes the place of the question and is undone alone" {
     assert now(n) == "3 3 <<a"
 }
 
+test "the path of a question never names another host" {
+    for (address, path) in [("/", "/find?q=a"), ("/x/", "/x/find?q=a"), ("https://x.org/", "https://x.org/find?q=a"), ("https://x.org", "https://x.org/find?q=a")] {
+        let asked = at_cursor("@a|").question(fields("x|$address|@||GET /find?q=").view_of()) ?? std.bytes.Bytes.new()
+        assert std.bytes.eq(asked.view_of(), path)
+    }
+}
+
 test "a bad manifest says why" {
     for one in [MADE_UP, "x|https://x.org/a"] { assert why_not(fields(one).view_of()) is .None }
     let cases = [
-        "", "x", "|/x", "x|x", "x|//x", "x|file:///x", "x|/x|@", "x|/x|@|", "x|/x|||GET /a", "x|/x|@|b\n|GET /a",
+        "", "x", "|/x", "x|x", "x|//x", "x|/\\x", "x|/\t/x", "x|/x/../y", "x|file:///x", "x|/x|@", "x|/x|@|", "x|/x|||GET /a", "x|/x|@|b\n|GET /a",
         "x|/x|@||POST /a", "x|/x|@||GET a", "x|/x|@||GET /../a", "x|/x|@||GET /%2e%2e/a", "x|/x|@||GET //a", "x|/x|@||GET /a#", "x|/x|@||GET /a\\b", "x|/x|@||",
     ]
     for one in cases {
