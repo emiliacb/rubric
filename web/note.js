@@ -59,9 +59,7 @@ export class Note {
   /** @param {WebAssembly.Module} module */
   constructor(module, text) {
     this.#module = module;
-    this.#open(text);
-    const size = Number(this.#core.rubric_size(this.#id));
-    this.lines = this.#readLines(0, size);
+    this.open(text);
     const names = this.#core.rubric_styles(0, 0);
     this.styles = decoder.decode(this.#fill(names, (at) => this.#core.rubric_styles(at, names))).split(" ");
   }
@@ -82,6 +80,13 @@ export class Note {
     lines.push(lines.pop().slice(0, to.at));
     lines[0] = lines[0].slice(from.at);
     return lines.join("\n");
+  }
+
+  /** Another text, with nothing to undo. */
+  open(text) {
+    this.#open(text);
+    this.lines = this.#readLines(0, Number(this.#core.rubric_size(this.#id)));
+    this.anchor = this.head = 0;
   }
 
   #open(text) {
