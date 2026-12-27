@@ -22,6 +22,8 @@ struct Ui {
     /// Enter sends what is written, if there is something.
     sends: bool,
     sent: Vec<String>,
+    /// The field is at the bottom of the window.
+    is_low: bool,
 }
 
 impl HasField for Ui {
@@ -64,7 +66,8 @@ fn page(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     let Some(key) = ui.field.scroller.clone() else {
         let place = rune::el().key("place").w_full().child(field);
         let place = if ui.field.limit.is_none() { place.grow(1.0) } else { place };
-        return rune::col().w_full().h_full().child(place).children(options::options(ui, cx));
+        let above = ui.is_low.then(|| rune::el().grow(1.0));
+        return rune::col().w_full().h_full().children(above).child(place).children(options::options(ui, cx));
     };
     rune::col().key(key).w_full().h_full().scroll(ScrollSpec::default()).child(rune::el().h(100.0)).child(field).child(rune::el().key("end").h(100.0))
 }
@@ -79,7 +82,7 @@ impl Person {
     }
 
     fn with(text: &str, dark: bool) -> Self {
-        let app = App::new(AppSpec::new("test", (800.0, 600.0), || Ui { field: Field::new("note", "", markdown::style), changes: 0, links: Vec::new(), focus: Vec::new(), asked: Vec::new(), answer: None, sends: false, sent: Vec::new() }, page)).on_ime(field::ime::<Ui>);
+        let app = App::new(AppSpec::new("test", (800.0, 600.0), || Ui { field: Field::new("note", "", markdown::style), changes: 0, links: Vec::new(), focus: Vec::new(), asked: Vec::new(), answer: None, sends: false, sent: Vec::new(), is_low: false }, page)).on_ime(field::ime::<Ui>);
         let mut window = HeadlessStepper::new(app, HeadlessStepperConfig { size: Some((800.0, 600.0)), scale: 2.0, dark, ..Default::default() }).unwrap();
         window.state_mut().field = Field::new("note", text, markdown::style);
         window.step_frame().unwrap();
@@ -610,6 +613,24 @@ fn a_field_grows_from_one_line_up_to_a_limit() {
 }
 
 #[test]
+fn the_list_of_a_field_at_the_bottom_is_above_it() {
+    let mut person = person_with_message();
+    person.window.state_mut().is_low = true;
+    let names: Vec<_> = (0..30).map(|i| format!(r#"{{ "title": "Person {i}", "text": "agent" }}"#)).collect();
+    person.window.state_mut().answer = Some(format!("[{}]", names.join(",")).leak());
+    person.write("hi @");
+    person.window.step_frames(2).unwrap();
+    person.picture("window-low.png");
+    let middle = |person: &mut Person, key: &str| person.window.runtime_mut().find(key).unwrap().1;
+    let (list, line) = (middle(&mut person, "rubric-options"), person.middle_of(0));
+    assert!(list < line - 100.0, "{list} {line}");
+    // The one that is chosen is always seen.
+    person.key("up");
+    person.window.step_frames(2).unwrap();
+    assert!((list - 130.0..list + 130.0).contains(&middle(&mut person, "rubric-options/29")));
+}
+
+#[test]
 fn the_app_can_take_enter_and_what_was_sent_does_not_come_back() {
     let mut person = person_with_message();
     person.key("enter");
@@ -631,11 +652,23 @@ fn the_app_can_take_enter_and_what_was_sent_does_not_come_back() {
     assert_eq!(person.note().0, "c @Ann");
     person.key("enter");
     assert_eq!(person.window.state_mut().sent.len(), 2);
-    // What ends a composition is not sent.
+    // What is composed has the keys before the list and the app.
+    person.write("@");
     person.window.runtime_mut().ime(Ime::Preedit("に".into(), None, Vec::new()));
     person.window.step_frame().unwrap();
+    for key in ["enter", "tab", "down", "escape", "shift+enter"] {
+        person.key(key);
+    }
+    person.window.runtime_mut().ime(Ime::Commit("に".into()));
+    person.window.step_frame().unwrap();
+    assert_eq!(person.note().0, "@に");
+    assert!(person.has_list());
+    // The list of another question is not for this one, also if its answer never comes.
+    person.window.state_mut().answer = None;
+    person.write("b");
+    assert!(!person.has_list());
     person.key("enter");
-    assert_eq!(person.window.state_mut().sent.len(), 2);
+    assert_eq!(person.window.state_mut().sent.last().unwrap(), "@にb");
 }
 
 #[test]

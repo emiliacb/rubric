@@ -85,6 +85,7 @@ pub(crate) fn look<S: HasField>(state: &mut S, is_writing: bool, tx: &mut Tx) {
     }
     let path = asked.1.clone();
     options.asked = Some(asked);
+    options.list.clear();
     if options.is_shut {
         return;
     }

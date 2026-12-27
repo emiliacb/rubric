@@ -28,7 +28,7 @@ What Markdown does not do: emphasis over several lines, a heading underlined wit
 
 | File | Size | With gzip |
 |---|---:|---:|
-| `rubric.js` | 21.5 KB | 8.3 KB |
+| `rubric.js` | 21.6 KB | 8.3 KB |
 | `rubric.wasm` | 145.9 KB | 52.3 KB |
 | `rubric.css` | 6.4 KB | 2.1 KB |
 
@@ -57,7 +57,7 @@ A press on a link calls `onLink` with its address as it is written, or with the 
 
 After `[[any wo`, `request("GET", "/links/find?q=any%20wo", null)` answers a promise of `[{ "title": "Any words", "text": "said beside it", "insert": "any-words" }]`. `insert` is what goes between the marks, or the title if it is not there. At most 100 options are seen. With no `ends`, as for `@`, the words end at a blank. What fails, or takes more than 5 seconds, shows no list. The list is `.rubric-options`, and takes the colors and the font of the note.
 
-For a field as the one of a message: `onEnter` answers whether the program took the key, `hint` is seen while there is no text, and `editor.open("")` puts another text, with nothing to undo. With `height: auto; max-height: 8lh` it grows from one line up to there, and then scrolls. While a list of options is seen, Enter is of the list. To compile `rubric.wasm` only once, give the same `WebAssembly.Module` to every field.
+For a field as the one of a message: `onEnter` answers whether the program took the key, when it is pressed alone and nothing is being composed, `hint` is seen while there is no text, and `editor.open("")` puts another text, with nothing to undo. With `height: auto; max-height: 8lh` it grows from one line up to there, and then scrolls. While a list of options is seen, Enter is of the list. To compile `rubric.wasm` only once, give the same `WebAssembly.Module` to every field.
 
 Enter goes on with a list or a quote, and ends it in an item without words. Shift+Enter only breaks the line.
 

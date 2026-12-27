@@ -447,6 +447,13 @@ test("the program can take Enter, and what was sent does not come back", async (
   await browser.key("cmd+z");
   await browser.type("c");
   expect(await both()).toEqual(["c", "c"]);
+  // Enter is not of the program while something is composed.
+  await browser.cdp("Input.imeSetComposition", { text: "n", selectionStart: 1, selectionEnd: 1 });
+  await browser.key("enter");
+  expect(await browser.value("[sent.length, document.querySelector('#note').textContent]")).toEqual([1, "cn"]);
+  await browser.cdp("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
+  await browser.value(FRAME);
+  expect(await both()).toEqual(["c", "c"]);
   // What ends a composition is not sent.
   await browser.compose(["に", "日"]);
   expect(await browser.value("sent.length")).toBe(1);

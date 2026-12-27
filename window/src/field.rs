@@ -324,7 +324,11 @@ struct Piece<'a> {
 }
 
 fn pressed<S: HasField>(state: &mut S, event: &KeyEvent, tx: &mut Tx) -> bool {
-    let is_enter = event.key == Key::Enter && event.mods == Mods::NONE && state.field().composed.is_empty();
+    // What is composed has these keys, before the list and the app.
+    if !state.field().composed.is_empty() && !matches!(event.key, Key::Text(_) | Key::Command(_)) {
+        return true;
+    }
+    let is_enter = event.key == Key::Enter && event.mods == Mods::NONE;
     options::pressed(state, event, tx) || is_enter && state.enter_pressed(tx) || edit(state, tx, |field, tx| press::<S>(field, event, tx))
 }
 
