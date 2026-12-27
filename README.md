@@ -2,7 +2,7 @@
 
 A Markdown editor that shows the text as it will look: the marks hide when the cursor leaves them. It is for a web page and for a desktop window drawn with [Rune](https://github.com/anomalyco/rune). Both share the core, in [Blood](https://github.com/anomalyco/blood), and the plugins.
 
-**Markdown can be written in a page and in a window: headings, bold, italics, strike, code, quotes, lists, tasks, rules, links and tables. A task is not ticked with a press, and there are no other plugins.** Blood is pre-alpha, and Rubric is not for production.
+**Markdown can be written in a page and in a window: headings, bold, italics, strike, code, quotes, lists, tasks, rules, links, tables and pictures. A task is not ticked with a press, and there are no other plugins.** Blood is pre-alpha, and Rubric is not for production.
 
 ## The core and the plugins
 
@@ -28,9 +28,9 @@ What Markdown does not do: emphasis over several lines, a heading underlined wit
 
 | File | Size | With gzip |
 |---|---:|---:|
-| `rubric.js` | 15.2 KB | 5.8 KB |
-| `rubric.wasm` | 114.5 KB | 40.7 KB |
-| `rubric.css` | 3.7 KB | 1.2 KB |
+| `rubric.js` | 16.5 KB | 6.4 KB |
+| `rubric.wasm` | 120.3 KB | 42.8 KB |
+| `rubric.css` | 5.0 KB | 1.6 KB |
 
 A window needs the crate in `window/`. It builds the core by itself, with the `blood` that is in the `PATH`.
 
@@ -38,7 +38,7 @@ In a page:
 
 ```js
 import { createEditor } from "./rubric.js";
-const editor = await createEditor(element, { core: "/rubric.wasm", text, onChange, onLink });
+const editor = await createEditor(element, { core: "/rubric.wasm", text, onChange, onLink, picture });
 editor.note.text; // the text now
 editor.marks = true; // the marks are always seen, as in a source; false hides them again
 editor.replace(from, to, "[[a note]]"); // two bytes, and the text that goes there
@@ -46,6 +46,8 @@ editor.close();
 ```
 
 A press on a link calls `onLink` with its address as it is written, or with the page of a `[[page]]`. It opens nothing alone. If the cursor is in the link, or its marks are always seen, a press puts the cursor there, and cmd+click calls `onLink`; alt+click always puts the cursor in it. The arrows do too. To select with the mouse, start beside the link or hold alt.
+
+`picture(address)` says what is loaded for `![words](address)`: `{ src, width, height }`, only `src`, or `null` for nothing. Without it no note loads anything, and a picture is seen as a link, as one that does not arrive. With its size nothing moves when it arrives; without it, it gets a place of 16 by 9. It is seen below its words while the cursor is in them, and is at most `--rubric-picture-height` high.
 
 Enter goes on with a list or a quote, and ends it in an item without words. Shift+Enter only breaks the line.
 

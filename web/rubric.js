@@ -18,6 +18,21 @@ function drawPart({ text, style }, names) {
   return part;
 }
 
+/** Its place is kept before it arrives. If nobody says its size, it is one of 16 by 9 where the picture fits whole. */
+function drawPicture({ src, width, height }, words, onFail) {
+  const picture = document.createElement("img");
+  picture.alt = words;
+  picture.draggable = false;
+  picture.style.setProperty("--width", width || 16);
+  picture.style.setProperty("--height", height || 9);
+  picture.classList.toggle("sized", Boolean(width && height));
+  picture.src = src;
+  if (!picture.complete) picture.classList.add("late");
+  picture.onload = () => picture.classList.remove("late");
+  picture.onerror = onFail;
+  return picture;
+}
+
 /** The text of a line where a place is, and the place in it. It is never one that is hidden, where a cursor cannot be. */
 function textAt(line, at) {
   const texts = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
@@ -51,18 +66,21 @@ function pastHidden(line, at) {
 }
 
 /**
- * @param {{ core: string | URL | WebAssembly.Module, text?: string, marks?: boolean, onChange?: () => void, onLink?: (text: string) => void }} options
- * `core` is rubric.wasm or its address, and with `marks` they are always seen. `onLink` gets the address of a link that is pressed, or the words between "[[" and "]]".
+ * @param {{ core: string | URL | WebAssembly.Module, text?: string, marks?: boolean, onChange?: () => void, onLink?: (text: string) => void, picture?: (address: string) => { src: string, width?: number, height?: number } | string | null }} options
+ * `core` is rubric.wasm or its address, and with `marks` they are always seen. `onLink` gets the address of a link that is pressed, or the words between "[[" and "]]". `picture` says what is loaded for the address of a picture; without it none is.
  */
-export async function createEditor(root, { core, text = "", marks = false, onChange = () => {}, onLink = null }) {
+export async function createEditor(root, { core, text = "", marks = false, onChange = () => {}, onLink = null, picture = () => null }) {
   const module = core instanceof WebAssembly.Module ? core : await WebAssembly.compileStreaming(fetch(core));
-  return new Editor(root, new Note(module, text), { marks, onChange, onLink });
+  return new Editor(root, new Note(module, text), { marks, onChange, onLink, picture });
 }
 
 export class Editor {
   #root;
   #onChange;
   #onLink;
+  #pictureOf;
+  /** The addresses of the pictures that did not arrive. They are seen as links. */
+  #failed = new Set();
   /** The link that the mouse is pressing. */
   #link = null;
   #marks;
@@ -85,11 +103,12 @@ export class Editor {
   #dragging = false;
   #stop = new AbortController();
 
-  constructor(root, note, { marks, onChange, onLink }) {
+  constructor(root, note, { marks, onChange, onLink, picture }) {
     this.#root = root;
     this.#marks = marks;
     this.#onChange = onChange;
     this.#onLink = onLink;
+    this.#pictureOf = picture;
     this.note = note;
     root.classList.add("rubric");
     root.contentEditable = "true";
@@ -259,7 +278,7 @@ export class Editor {
           const line = first + i;
           // The browser changes the lines where something is composed, and can join them with the ones around.
           if (before && line >= before.from - 1 && line <= before.to + 1) continue;
-          isLost = this.#dressLine(this.#lines[line], look) || isLost;
+          isLost = this.#dressLine(line, look) || isLost;
         }
       }
       first += count;
@@ -277,19 +296,57 @@ export class Editor {
   }
 
   /** Answers whether the cursor may have been lost, because its text was drawn again. */
-  #dressLine(line, { style, parts }) {
+  #dressLine(index, { style, parts }) {
+    const line = this.#lines[index];
     const names = (bits) => this.note.styles.filter((_, i) => bits & 1 << i).join(" ");
-    const key = `${style} ${parts.map((part) => `${part.text.length} ${part.style}`)}`;
+    const pictures = this.#picturesIn(index, parts);
+    const key = `${style} ${parts.map((part) => `${part.text.length} ${part.style}`)} ${pictures.map(({ text }) => text)}`;
     const old = this.#looks.get(line);
     const isNew = old ? old !== key : style || parts.some((part) => part.style);
     if (isNew) {
       line.className = names(style);
       if (parts.length) line.replaceChildren(...parts.map((part) => drawPart(part, names)));
+      for (const { text, found, first, last } of pictures) {
+        const words = first === last ? "" : parts.slice(first, last + 1).filter(({ hides }) => !hides).map((part) => part.text).join("");
+        line.childNodes[last].append(drawPicture(found, words, () => {
+          this.#failed.add(text);
+          if (!this.#composing) this.#dress();
+        }));
+      }
     }
     this.#looks.set(line, key);
-    for (const [i, { style: has, hides }] of parts.entries()) if (has) line.childNodes[i].classList.toggle("hidden", hides);
-    line.classList.toggle("blank", parts.length > 0 && parts.every(({ hides }) => hides));
+    for (const [i, { style: has, hides }] of parts.entries()) {
+      const isPicture = pictures.some(({ first, last, isAway }) => isAway && first <= i && i <= last);
+      if (has) line.childNodes[i].classList.toggle("hidden", hides || isPicture);
+    }
+    line.classList.toggle("blank", parts.length > 0 && !pictures.length && parts.every(({ hides }) => hides));
     return isNew;
+  }
+
+  /** The pictures of a line that can be loaded, with the first and the last of the parts where each one is written. */
+  #picturesIn(index, parts) {
+    const { note } = this;
+    const bit = 1 << note.styles.indexOf("picture");
+    if (!parts.some(({ style }) => style & bit)) return [];
+    const [low, high] = this.#near ? [Math.min(...this.#near), Math.max(...this.#near)] : [1, 0];
+    const pictures = [];
+    let start = note.byteOf({ line: index, at: 0 });
+    let next = start;
+    for (const [i, { size, style }] of parts.entries()) {
+      const end = start + size;
+      for (const picture of pictures) if (picture.to > start && picture.from < end) picture.last = i;
+      // Two that follow each other can share a part.
+      for (next = Math.max(next, start); style & bit && next < end;) {
+        const link = note.linkAt(next + 1);
+        if (!link || link.to <= next) break;
+        next = link.to;
+        const found = this.#failed.has(link.text) ? null : this.#pictureOf(link.text);
+        const isAway = low > high || high < link.from || low > link.to;
+        pictures.push({ ...link, found: typeof found === "string" ? { src: found } : found, first: i, last: i, isAway });
+      }
+      start = end;
+    }
+    return pictures.filter(({ found }) => found);
   }
 
   /** Between lines, as when the note gets the keys, a browser would compose outside of them. */

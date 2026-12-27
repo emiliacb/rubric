@@ -118,7 +118,7 @@ export class Note {
 
   /**
    * How `count` lines look from `first` on. The marks that `near` touches are seen, and with no `near` none is.
-   * @returns {{ style: number, parts: { text: string, style: number, hides: boolean }[] }[]}
+   * @returns {{ style: number, parts: { text: string, size: number, style: number, hides: boolean }[] }[]} The size is in bytes.
    */
   look(first, count, near) {
     try {
@@ -132,13 +132,13 @@ export class Note {
           const [bytes, bits] = numbers.subarray(next, next += 2);
           const to = placeIn(line, byte += bytes);
           const text = line.text.slice(from, from = to);
-          return { text, style: bits & ~HIDDEN, hides: (bits & HIDDEN) !== 0 };
+          return { text, size: bytes, style: bits & ~HIDDEN, hides: (bits & HIDDEN) !== 0 };
         });
         return { style, parts };
       });
     } catch (error) {
       this.#openAgain(error);
-      return this.lines.slice(first, first + count).map(({ text }) => ({ style: 0, parts: [{ text, style: 0, hides: false }] }));
+      return this.lines.slice(first, first + count).map(({ text, size }) => ({ style: 0, parts: [{ text, size, style: 0, hides: false }] }));
     }
   }
 

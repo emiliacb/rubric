@@ -4,6 +4,8 @@
   --rubric-fill: light-dark(#f2f2f2, #262626);
   --rubric-line: light-dark(#dcdcdc, #3a3a3a);
   --rubric-cursor: var(--rubric-accent);
+  --rubric-picture-height: 480px;
+  --rubric-time-picture: 200ms;
   caret-color: var(--rubric-cursor);
   overflow: auto;
   outline: 0;
@@ -25,3 +27,17 @@
   display: inline;
   color: transparent;
 }
+
+/* A picture is in the last of its marks, so it is seen while they hide. */
+.rubric .hidden:has(> img) { display: inline; font-size: 0; }
+.rubric img {
+  width: min(100%, var(--rubric-picture-height) * var(--width) / var(--height));
+  aspect-ratio: var(--width) / var(--height);
+  object-fit: scale-down;
+  object-position: left;
+  vertical-align: top;
+  transition: opacity var(--rubric-time-picture) cubic-bezier(0.23, 1, 0.32, 1);
+}
+.rubric img.sized { width: min(100%, var(--width) * 1px, var(--rubric-picture-height) * var(--width) / var(--height)); }
+.rubric :not(.hidden) > img { display: block; }
+.rubric img.late { opacity: 0; }

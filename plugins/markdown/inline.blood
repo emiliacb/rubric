@@ -37,13 +37,17 @@ priv fn inline(text: str, from: u64, to: u64, mut out: Vec<rubric.Range>, mut li
         } else if c == ']' {
             if brackets.try_pop() is .Some(bracket) {
                 let end = after_address(line, at + 1, to)
-                if end > at + 1 && at > bracket.at + 1 {
+                let is_picture = bracket.at > from && line[bracket.at - 1] == '!'
+                let has_words = at > bracket.at + 1
+                if end > at + 1 && (is_picture || has_words) {
                     push_emphasis(mut runs, bracket.runs, mut out)
-                    let start = if bracket.at > from && line[bracket.at - 1] == '!' { bracket.at - 1 } else { bracket.at }
-                    push_pair(start, bracket.at + 1, at, end, LINK, mut out)
+                    let start = if is_picture { bracket.at - 1 } else { bracket.at }
+                    // Without words nothing would be left to see where the picture is not.
+                    if has_words { push_pair(start, bracket.at + 1, at, end, LINK, mut out) } else { out.push(rubric.Range { from: start, to: end, style: MARK }) }
+                    if is_picture { out.push(rubric.Range { from: start, to: end, style: PICTURE }) }
                     links.push(address(line, start, at + 2, end))
                     // A link cannot be inside another one.
-                    if start == bracket.at { brackets.clear() }
+                    if !is_picture { brackets.clear() }
                     next = end
                 }
             }
