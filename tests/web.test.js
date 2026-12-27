@@ -329,6 +329,20 @@ test("a link is completed with what a plugin answers", async () => {
   expect(await browser.errors).toEqual([]);
 });
 
+test("an option that is chosen can ask its plugin to do something", async () => {
+  await startOptions("");
+  await browser.type("[[a");
+  await answer(1, [{ title: "Ann" }, { title: "Ana", post: "/links/make?of=ana" }]);
+  expect((await asked()).length).toBe(2);
+  await browser.key("down");
+  await browser.key("enter");
+  expect([(await note()).text, (await asked()).slice(2)]).toEqual(["[[Ana]]", ["POST /links/make?of=ana "]]);
+  await browser.value('asked[2].fail(new Error("no"))');
+  await browser.type(" [[b");
+  await answer(4, [{ title: "b", post: 7 }]);
+  expect([await options(), await browser.errors]).toEqual([[], []]);
+});
+
 test("a link closes itself, and its end is gone over and erased", async () => {
   await startOptions("");
   await browser.type("a [[");

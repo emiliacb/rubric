@@ -224,7 +224,8 @@ export class Note {
 
   /** The options of an answer. It throws if any of them is wrong. */
   optionsOf(answer) {
-    const options = answer.map(({ title, text = "", insert = title }) => ({ title, text, insert }));
+    const options = answer.map(({ title, text = "", insert = title, post = "" }) => ({ title, text, insert, post }));
+    if (options.some(({ post }) => typeof post !== "string")) throw new Error("an option is wrong");
     const count = this.#with(fieldsOf(options.flatMap(({ title, text, insert }) => [title, text, insert])), (at, size) => this.#core.rubric_options(at, size));
     if (!count) throw new Error("an option is wrong");
     return options.slice(0, count - 1);

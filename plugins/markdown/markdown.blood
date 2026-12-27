@@ -45,8 +45,27 @@ pub fn find(text: str, state: u32, after: str) -> rubric.Found {
     if b.next & WORDS != 0 && cells_of_rule(after) == (b.next / SIZE).to_u64() { b.style |= TABLE | HEADER }
     if b.style & TABLE != 0 {
         row(text, b.style & RULE != 0, mut b.ranges, mut links)
-    } else if b.from < b.to { inline(text, b.from, b.to, mut b.ranges, mut links) }
+    } else if b.from < b.to {
+        let words = before_id(text, b.from, b.to)
+        if words < b.to { b.ranges.push(line_mark(text, words, b.to)) }
+        inline(text, b.from, words, mut b.ranges, mut links)
+    }
     rubric.Found { style: b.style, ranges: move b.ranges, links: move links }
+}
+
+priv fn is_of_id(c: u8) -> bool { c == '-' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+
+/// Where the words end before the id of a block, as in "words ^id", or `to` if there is none.
+priv fn before_id(line: [u8], from: u64, to: u64) -> u64 {
+    let end = to
+    while end > from && is_blank(line[end - 1]) { end -= 1 }
+    let at = end
+    while at > from && is_of_id(line[at - 1]) { at -= 1 }
+    if at == end || at == from || line[at - 1] != '^' { return to }
+    at -= 1
+    if at > from && !is_blank(line[at - 1]) { return to }
+    while at > from && is_blank(line[at - 1]) { at -= 1 }
+    at
 }
 
 /// A fence and a table are seen whole.

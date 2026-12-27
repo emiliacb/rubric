@@ -190,10 +190,11 @@ export class Options {
   }
 
   #choose(at) {
-    const { insert } = this.#options[at] ?? {};
+    const { insert, post } = this.#options[at] ?? {};
     if (insert === undefined) return;
     const { plugin } = this.#asked;
     this.#shut();
     this.#write(() => this.#note.choose(plugin, insert));
+    if (post) ask(this.#request, post, "POST").catch(() => {});
   }
 }

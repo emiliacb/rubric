@@ -221,6 +221,20 @@ test "a mark is seen while the cursor touches what it marks" {
     assert seen("- [x] a", 6, 6) == "<- ><task [x]> {done a}"
 }
 
+test "the id of a block is seen while the cursor is in its line" {
+    assert wrong([
+        ("a *b* ^b1", "a <*>{italic b}<* ^b1>"),
+        ("- a ^b-1 ", "<bullet -> a< ^b-1 >"),
+        ("> a\n\n^b1", "quote: <> >a\n\n<^b1>"),
+        ("# a ^b1 #", "heading-1: <# >a< ^b1 #>"),
+        ("a^b 2 ^", "a^b 2 ^"),
+        ("a ^b c", "a ^b c"),
+        ("`a ^b`", "<`>{code a ^b}<`>"),
+        ("```\na ^b\n```", "fence: <```>\nfence: a ^b\nfence: <```>"),
+    ]) == ""
+    assert seen("a ^b1\nc", 0, 0) == "a{mark  ^b1}\nc"
+}
+
 test "a line with very many items is read at once" {
     let text = ""
     for _ in 0..500_000 { text.push("- ") }
