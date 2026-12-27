@@ -269,6 +269,16 @@ test "enter writes what the plugin says, and it is undone" {
     assert list.text.to_str()? == "a\n" && list.head == 2
 }
 
+test "enter over a selection takes away only what is selected" {
+    let n = note("a\n)\nkeep")
+    assert n.select(3, 5)
+    let .Some(change) = n.enter(blocks()) else { return }
+    n.follow(change, blocks())
+    assert n.text.to_str()? == "a\n)\neep" && n.head == 4
+    n.follow(n.undo(), blocks())
+    assert n.text.to_str()? == "a\n)\nkeep" && n.anchor == 3 && n.head == 5
+}
+
 test "a link is found by any place that touches it" {
     let n = note("a\nb (c) d")
     for at in [4u64, 5, 7] {

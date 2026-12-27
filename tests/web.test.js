@@ -311,6 +311,38 @@ test("the line breaks that are not touched keep their bytes", async () => {
   expect(await browser.value("new note.constructor(module, note.text).lines.length === note.lines.length")).toBe(true);
 });
 
+test("what is left after any edit has the same lines when it is opened again", async () => {
+  await start("a\r\rb\n");
+  await browser.value('note.replace(3, 4, "")');
+  expect(await note()).toEqual({ text: "a\r\r\r\n", at: [3, 3] });
+  const lost = await browser.value(`(() => {
+    let seed = 7;
+    const next = (limit) => (seed = seed * 48271 % 2147483647) % limit;
+    const all = ["a", "\\r", "\\n", "\\r\\n", "", "\\r\\r", "\\n\\n"];
+    for (let i = 0; i < 3000; i++) {
+      const size = note.lines.reduce((sum, line) => sum + line.size + 1, -1);
+      const from = next(size + 1);
+      const to = Math.min(size, from + next(4));
+      note.replace(from, to, size > 40 ? "" : all[next(all.length)]);
+      const again = new note.constructor(module, note.text);
+      if (JSON.stringify(again.lines.map((line) => line.text)) !== JSON.stringify(note.lines.map((line) => line.text))) return JSON.stringify(note.text);
+    }
+    return "";
+  })()`);
+  expect(lost).toBe("");
+});
+
+test("the rows of a table that start with no pipe have the same columns", async () => {
+  for (const text of ["|one|two|\n|--|--|\na longer cell|b\n|c|d|\nlast|e|", "one|two\n--|--\n|a longer cell|b|\nc|d"]) {
+    await start("x\n" + text);
+    const sides = await browser.value(`[...document.querySelectorAll("#note .table:not(.rule)")].map((row) => {
+      const bars = [...row.querySelectorAll(".bar")];
+      return Math.round(bars[row.textContent.startsWith("|") ? 1 : 0].getBoundingClientRect().left);
+    })`);
+    expect(new Set(sides).size).toBe(1);
+  }
+});
+
 test("a link is told when it is pressed", async () => {
   const text = "x\none [two](https://a.b) three\n[[a page|four]]\nwww.a.b";
   await start(text);

@@ -111,6 +111,8 @@ pub fn Note.enter(mut n: Note, finder: Finder) -> Option<Change> {
     let written = copy_of(n.text.view_range(p.start, p.start + line.size))
     let done = enter(written.view_of(), line.state, at - p.start)
     let from = p.start + done.from
+    // What it takes away is because nothing else is in the line, and what is selected was there.
+    if to > at && from < at { return n.replace(at, to, copy_of("\n"), .Other) }
     n.replace(from, to, done.text, if from == at { Kind.Typed } else { Kind.Other })
 }
 
