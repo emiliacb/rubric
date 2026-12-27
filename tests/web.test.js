@@ -18,7 +18,7 @@ const note = () => browser.value("({ text: note.text, at: [note.anchor, note.hea
 const both = () => browser.value('[[...document.querySelectorAll("#note > div > div")].map((line) => line.textContent).join("\\n"), coreText()]');
 
 /** The text of each line without what hides. */
-const seen = () => browser.value(`[...document.querySelectorAll("#note > div > div")].map((line) => [...line.childNodes].filter(({ classList }) => !classList?.contains("hidden")).map(({ textContent }) => textContent).join("")).join("\\n")`);
+const seen = () => browser.value(`[...document.querySelectorAll("#note > div > div")].map((line) => [...line.childNodes].filter(({ classList }) => !classList?.contains("rubric-hidden")).map(({ textContent }) => textContent).join("")).join("\\n")`);
 
 for (const { name, do: steps, text, at, seen: left } of cases) {
   test(name, async () => {
@@ -105,6 +105,19 @@ test("a bold word at an end is selected without its marks", async () => {
   for (const clicks of [1, 2]) for (const type of ["mousePressed", "mouseReleased"]) await mouse(type, [at[0] + 3, at[1]], clicks);
   await browser.value(FRAME);
   expect((await note()).at).toEqual([4, 5]);
+});
+
+test("all that is selected goes away, also the marks that hide at its ends", async () => {
+  for (const text of ["Fish, near the [[Lisbon trip]]", "**a** b **c**", "**a** b", "**a**", "x\n[[a]]"]) {
+    await start(text);
+    const at = await place(text[0] === "*" ? "a" : text[0], 0);
+    for (const type of ["mousePressed", "mouseReleased"]) await mouse(type, [at[0] + 1, at[1]]);
+    await browser.value(FRAME);
+    await browser.value('document.execCommand("selectAll")');
+    await browser.value(FRAME);
+    await browser.type("word");
+    expect(await both()).toEqual(["word", "word"]);
+  }
 });
 
 test("the page can be moved while something is composed over marks", async () => {
@@ -206,7 +219,7 @@ test("the cursor stays in the screen when what scrolls is around the note", asyn
 test("a table has its columns in line, and is seen as it is written where the cursor is", async () => {
   const text = "x\n| one | two |\n|--|:-:|\n| **a longer one** | |\n|a|b\n\ny";
   await start(text);
-  const rows = () => browser.value('[...document.querySelectorAll("#note .table")].map((row) => [...row.querySelectorAll(".bar")].slice(0, 2).map((bar) => Math.round(bar.getBoundingClientRect().left)))');
+  const rows = () => browser.value('[...document.querySelectorAll("#note .rubric-table")].map((row) => [...row.querySelectorAll(".rubric-bar")].slice(0, 2).map((bar) => Math.round(bar.getBoundingClientRect().left)))');
   const [first, ...others] = await rows();
   expect(first[1]).toBeGreaterThan(first[0] + 80);
   for (const row of others) expect(row).toEqual(first);
@@ -591,16 +604,40 @@ test("a file that is dropped is written where it falls, and never opens", async 
   expect((await note()).text).toBe("one![]() two");
 });
 
+test("every class that is put in a page has a name that no program uses", async () => {
+  await browser.value(`start(${JSON.stringify("# a **b** *c* ~~d~~ `e`\n- [x] f [g](h)\n1. i\n> j\n```\nk\n```\n---\n|l|m|\n|-|-|\n|n|o|\n![p](1-1.png)![q](9-16.png)")}, { picture: (address) => ({ src: "/tests/previews/" + address, width: 9, height: 9 }) })`);
+  await browser.value(FRAME);
+  const names = await browser.value('[...new Set([...document.querySelectorAll("#note, #note *")].flatMap(({ classList }) => [...classList]))].sort()');
+  expect(names.filter((name) => !name.startsWith("rubric"))).toEqual([]);
+  for (const name of ["bar", "code", "done", "heading-1", "hidden", "link", "picture", "quote", "sized", "table"]) expect(names).toContain(`rubric-${name}`);
+  await browser.value('document.querySelector("#note").blur()');
+  await start("");
+  await browser.value('document.querySelector("#note").blur()');
+  expect(await browser.value('document.querySelector("#note").className')).toBe("rubric rubric-empty");
+});
+
+test("the browser does not check the letters of code nor of marks", async () => {
+  await start("wrods\n```js\nwrods\n```\na `wrods` [wrods](adress) **wrods**");
+  await browser.value('document.querySelector("#note").blur()');
+  const checked = () => browser.value('[...document.querySelectorAll("#note > div > div")].map((line) => line.spellcheck ? [...line.childNodes].filter((part) => part.spellcheck !== false).map((part) => part.textContent).join("") : "")');
+  expect(await checked()).toEqual(["wrods", "", "", "", "a  wrods wrods"]);
+  // A line that is no more of code is checked again.
+  await browser.value('document.querySelector("#note").focus()');
+  await browser.value("editor.replace(6, 11, '')");
+  await browser.value(FRAME);
+  expect((await checked())[2]).toBe("wrods");
+});
+
 test("the files that are built are enough", async () => {
   const seen = await browser.value(`(async () => {
     const { createEditor } = await import("/dist/rubric.js");
     const root = document.body.appendChild(document.createElement("div"));
     const other = await createEditor(root, { core: "/dist/rubric.wasm", text: "a **b**" });
-    const bold = root.querySelector(".bold").textContent;
+    const bold = root.querySelector(".rubric-bold").textContent;
     other.close();
     root.remove();
     const styles = await (await fetch("/dist/rubric.css")).text();
-    return [bold, ".rubric .hidden {", ".rubric .bold {"].map((part, i) => i ? styles.includes(part) : part);
+    return [bold, ".rubric .rubric-hidden {", ".rubric .rubric-bold {"].map((part, i) => i ? styles.includes(part) : part);
   })()`);
   expect(seen).toEqual(["b", true, true]);
 });
@@ -648,8 +685,8 @@ test("what is left after any edit has the same lines when it is opened again", a
 test("the rows of a table that start with no pipe have the same columns", async () => {
   for (const text of ["|one|two|\n|--|--|\na longer cell|b\n|c|d|\nlast|e|", "one|two\n--|--\n|a longer cell|b|\nc|d"]) {
     await start("x\n" + text);
-    const sides = await browser.value(`[...document.querySelectorAll("#note .table:not(.rule)")].map((row) => {
-      const bars = [...row.querySelectorAll(".bar")];
+    const sides = await browser.value(`[...document.querySelectorAll("#note .rubric-table:not(.rubric-rule)")].map((row) => {
+      const bars = [...row.querySelectorAll(".rubric-bar")];
       return Math.round(bars[row.textContent.startsWith("|") ? 1 : 0].getBoundingClientRect().left);
     })`);
     expect(new Set(sides).size).toBe(1);
