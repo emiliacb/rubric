@@ -10,6 +10,7 @@ use crate::cards::{self, Cards};
 use crate::given::{self, Given};
 use crate::note::{Link, Look, Note, Unit, styles};
 use crate::options::{self, Options};
+use crate::peek::{self, Peek};
 use crate::style::{Colors, Sign, Style, Styler, Theme};
 
 /// Answers what is drawn for an address.
@@ -30,6 +31,7 @@ pub struct Field {
     pub picture: Pictures,
     pub(crate) options: Options,
     pub(crate) cards: Cards,
+    pub(crate) peek: Peek,
     /// The name of its element.
     pub(crate) key: &'static str,
     /// The names of the styles that the core gives, and what draws each one.
@@ -45,7 +47,8 @@ pub struct Field {
     /// The link that the mouse is pressing, and the byte that the first of two questions to Rune found.
     link: Option<Link>,
     before: Option<usize>,
-    /// How much room the lines have.
+    /// Where the first line is in the window, and how much room the lines have.
+    top: f32,
     pub(crate) width: f32,
     /// Where the cursor was drawn, in the window.
     pub(crate) cursor: [f32; 4],
@@ -123,12 +126,13 @@ pub fn replace<S: HasField>(state: &mut S, from: usize, to: usize, text: &str, t
 
 impl Field {
     pub fn new(key: &'static str, text: &str, styler: Styler) -> Self {
-        Self { note: Note::new(text), shows_marks: false, theme: Theme::default(), scroller: None, limit: None, hint: String::new(), picture: Box::new(|_| None), options: Options::default(), cards: Cards::default(), key, styles: styles(), styler, composed: String::new(), is_focused: false, held: None, pressed: 0, link: None, before: None, width: 0.0, cursor: [0.0; 4], column: None }
+        Self { note: Note::new(text), shows_marks: false, theme: Theme::default(), scroller: None, limit: None, hint: String::new(), picture: Box::new(|_| None), options: Options::default(), cards: Cards::default(), peek: Peek::default(), key, styles: styles(), styler, composed: String::new(), is_focused: false, held: None, pressed: 0, link: None, before: None, top: 0.0, width: 0.0, cursor: [0.0; 4], column: None }
     }
 
     /// Another text, as when a message was sent: nothing of the one before can be undone.
     pub fn open(&mut self, text: &str, tx: &mut Tx) {
         self.note.open(text);
+        self.peek.close();
         self.composed.clear();
         self.options.close();
         (self.held, self.link) = (None, None);
@@ -185,6 +189,7 @@ impl Field {
 
     pub(crate) fn changed(&mut self, tx: &mut Tx) {
         self.column = None;
+        self.peek.close();
         self.show(tx);
     }
 
@@ -342,6 +347,7 @@ struct Piece<'a> {
 }
 
 fn pressed<S: HasField>(state: &mut S, event: &KeyEvent, tx: &mut Tx) -> bool {
+    state.field_mut().peek.close();
     // What is composed has these keys, before the list and the app.
     if !state.field().composed.is_empty() && !matches!(event.key, Key::Text(_) | Key::Command(_)) {
         return true;
@@ -449,22 +455,32 @@ fn go_to_line<S: HasField>(field: &mut Field, down: bool, extend: bool, tx: &mut
     });
 }
 
-/// The link that the mouse opens: one where the cursor is not, or any with the command key. With alt the cursor goes in it.
-fn find_link<S: HasField>(field: &Field, drag: &Drag, tx: &mut Tx, then: impl FnOnce(&mut S, Option<Link>, &mut Tx) + 'static) {
-    let (key, mods, [x, y]) = (field.key, drag.press_mods, drag.window_point());
+/// The link that has a point of the window in one of its letters, and where its row is.
+pub(crate) fn link_under<S: HasField>(field: &Field, [x, y]: [f32; 2], tx: &mut Tx, then: impl FnOnce(&mut S, Option<(Link, [f32; 4])>, &mut Tx) + 'static) {
     // Beyond the last letter of a line Rune answers with its end, so the letter under the mouse is told by its two sides.
     let side = field.theme.size * 0.3;
-    let byte_of = |field: &Field, hit: Option<TextHit>| hit.and_then(|hit| field.byte_of(hit.key()?, hit.offset())).map(|byte| field.past(byte, byte));
+    let byte_of = |field: &Field, hit: &Option<TextHit>| hit.as_ref().and_then(|hit| field.byte_of(hit.key()?, hit.offset())).map(|byte| field.past(byte, byte));
     // One inside of the other would come after the next move of the mouse.
-    tx.text_at_in(key, x - side, y, false, move |state: &mut S, hit, _| state.field_mut().before = byte_of(state.field(), hit));
-    tx.text_at_in(key, x + side, y, false, move |state: &mut S, hit, tx| {
+    tx.text_at_in(field.key, x - side, y, false, move |state: &mut S, hit, _| state.field_mut().before = byte_of(state.field(), &hit));
+    tx.text_at_in(field.key, x + side, y, false, move |state: &mut S, hit, tx| {
+        let field = state.field();
+        let found = field.before.zip(byte_of(field, &hit)).and_then(|(before, after)| {
+            let link = field.note.link_at(after).or_else(|| field.note.link_at(before))?;
+            (before < link.range.end && after > link.range.start).then_some((link, hit?.rect()))
+        });
+        then(state, found, tx);
+    });
+}
+
+/// The link that the mouse opens: one where the cursor is not, or any with the command key. With alt the cursor goes in it.
+fn find_link<S: HasField>(field: &Field, drag: &Drag, tx: &mut Tx, then: impl FnOnce(&mut S, Option<Link>, &mut Tx) + 'static) {
+    let mods = drag.press_mods;
+    link_under(field, drag.window_point(), tx, move |state: &mut S, found, tx| {
         let field = state.field();
         let selected = field.note.selected();
-        let link = field.before.zip(byte_of(field, hit)).and_then(|(before, after)| {
-            let link = field.note.link_at(after).or_else(|| field.note.link_at(before))?;
+        let link = found.map(|(link, _)| link).filter(|link| {
             let is_inside = field.is_focused && selected.start <= link.range.end && selected.end >= link.range.start;
-            let opens = mods.cmd || !field.shows_marks && !is_inside;
-            (before < link.range.end && after > link.range.start && opens && !mods.alt && !mods.shift).then_some(link)
+            (mods.cmd || !field.shows_marks && !is_inside) && !mods.alt && !mods.shift
         });
         then(state, link, tx);
     });
@@ -474,6 +490,7 @@ fn dragged<S: HasField>(state: &mut S, drag: &mut Drag, tx: &mut Tx) {
     let field = state.field_mut();
     match drag.phase {
         Phase::Down => {
+            field.peek.close();
             field.held = Some(field.near());
             find_link(field, drag, tx, |state: &mut S, link, _| state.field_mut().link = link);
             select_to::<S>(field, drag, tx);
@@ -716,7 +733,7 @@ fn line<S: HasField>(field: &Field, index: usize, places: &Places, colors: &Colo
         let across = rune::el().h(1.0).fill(colors.line).pin(Some(0.0), Some(height / 2.0), Some(0.0), None);
         return rune::col().w_full().child(line).child(across);
     }
-    let card = field.card_below(index).map(|(path, words)| cards::draw::<S>(field, path, words, colors));
+    let card = field.card_below(index).map(|(path, words)| cards::draw::<S>(field, path, words, colors, false));
     if near.is_empty() && card.is_none() { line } else { rune::col().w_full().child(line).children(near.iter().map(|shown| field.draw_picture(&shown.picture).1)).children(card) }
 }
 
@@ -738,7 +755,13 @@ pub fn view<S: HasField>(state: &S, cx: &mut Cx<S>) -> El {
     let colors = if cx.system_dark() { theme.dark } else { theme.light };
     let note = &field.note;
     let places = Places { cursor: note.place_of(note.head), from: note.place_of(note.selected().start), to: note.place_of(note.selected().end), columns: RefCell::default() };
-    let rows = rune::col().key("lines").w_full().on_layout(|state: &mut S, [_, _, width, _]| state.field_mut().width = width).growth(GrowthSpec::default()).virtual_rows(
+    let rows = rune::col().key("lines").w_full().on_layout(|state: &mut S, [_, top, width, _]| {
+        let field = state.field_mut();
+        if field.top != top {
+            field.peek.close();
+        }
+        (field.top, field.width) = (top, width);
+    }).growth(GrowthSpec::default()).virtual_rows(
         note.lines.len(),
         theme.size * theme.height,
         |state: &S, index| state.field().note.lines[index].id.to_string().into(),
@@ -766,7 +789,8 @@ pub fn view<S: HasField>(state: &S, cx: &mut Cx<S>) -> El {
         })
         .on_key(pressed::<S>)
         .on_drag(dragged::<S>)
+        .on_pointer_move_local(peek::moved::<S>)
         .on_drop_files(|state: &mut S, paths, tx| given::dropped(paths, state, tx))
         .accepts_files(given::is_picture)
-        .child(rune::col().w_full().child(rows).children(hint))
+        .child(rune::col().w_full().child(rows).children(hint).children(peek::rest::<S>(field)))
 }

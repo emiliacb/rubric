@@ -4,6 +4,7 @@ use rune::{Align, Cx, El, Key, KeyEvent, ScrollSpec, Side, TextStyle, Tx};
 
 use crate::cards;
 use crate::field::{Field, HasField, edit};
+use crate::peek;
 use crate::note::{Manifest, Note};
 
 /// Seconds.
@@ -154,12 +155,12 @@ fn choose<S: HasField>(state: &mut S, at: usize, tx: &mut Tx) {
     });
 }
 
-/// The list of what can be chosen, while there is one. The app puts it at the root of its view, so that nothing cuts it.
+/// The list of what can be chosen, or the card of the link under the mouse, while there is one. The app puts it at the root of its view, so that nothing cuts it.
 pub fn options<S: HasField>(state: &S, cx: &mut Cx<S>) -> Option<El> {
     let field = state.field();
     let options = &field.options;
     if options.list.is_empty() {
-        return None;
+        return peek::draw(field, cx);
     }
     let theme = field.theme;
     let colors = if cx.system_dark() { theme.dark } else { theme.light };

@@ -670,6 +670,61 @@ fn the_keys_go_past_a_card_and_an_address_is_not_asked_while_it_is_written() {
     assert!(person.has_card("/cards/page?of=https%3A%2F%2Fx.org%2Fab"));
 }
 
+#[test]
+fn a_link_among_other_words_has_its_card_while_the_mouse_rests_on_it() {
+    let mut person = person_with_cards(&format!("one\nsee [[a]] and [[none]] here{}", "\nmore".repeat(40)));
+    assert!(person.paths().is_empty());
+    let y = person.middle_of(1);
+    let rest = |person: &mut Person, x: f32, y: f32, frames: usize| {
+        for x in [x, x + 1.0] {
+            person.window.runtime_mut().pointer_move(x, y);
+            person.window.step_frame().unwrap();
+        }
+        person.window.step_frames(frames).unwrap();
+    };
+    let is_seen = |person: &mut Person| person.window.runtime_mut().find("rubric-peek").is_some();
+    // See, the link, and.
+    let (see, link) = (30.0, 59.0);
+    rest(&mut person, link, y, 5);
+    rest(&mut person, see, y, 60);
+    assert!(person.paths().is_empty());
+    rest(&mut person, link, y, 30);
+    assert_eq!(person.paths(), ["/cards/note?of=a"]);
+    assert!(!is_seen(&mut person));
+    person.answer(0, Some(r#"{ "title": "How to grow tomatoes", "text": "From the seed to the plate.", "picture": "16-9.png" }"#));
+    assert!(is_seen(&mut person));
+    person.window.step_frames(20).unwrap();
+    person.picture("window-peek.png");
+    // The mouse can go to it, and a press on it is one on the link.
+    let (_, middle) = person.window.runtime_mut().find("rubric-peek").unwrap();
+    rest(&mut person, link, middle, 40);
+    assert!(is_seen(&mut person));
+    person.press_at(link, middle, 1);
+    person.window.step_frames(40).unwrap();
+    assert_eq!(person.window.state_mut().links, ["a"]);
+    assert!(!is_seen(&mut person));
+    // It goes away when the mouse leaves, with a key, and when the text moves.
+    for how in ["leaves", "key", "wheel"] {
+        rest(&mut person, see, y, 5);
+        rest(&mut person, link, y, 40);
+        assert!(is_seen(&mut person), "{how}");
+        match how {
+            "leaves" => rest(&mut person, see, y, 40),
+            "key" => {
+                person.window.update(|_, tx| tx.focus("note", false));
+                person.key("down");
+                person.window.step_frames(40).unwrap();
+            }
+            _ => {
+                person.window.runtime_mut().wheel(link, y, -60.0);
+                person.window.step_frames(40).unwrap();
+            }
+        }
+        assert!(!is_seen(&mut person), "{how}");
+    }
+    assert_eq!(person.paths().len(), 1);
+}
+
 /// A field as the one of a message: it grows up to four lines, and Enter sends.
 fn person_with_message() -> Person {
     let mut person = person_with_links("");

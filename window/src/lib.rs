@@ -6,4 +6,5 @@ pub mod given;
 pub mod markdown;
 pub mod note;
 pub mod options;
+pub mod peek;
 pub mod style;
