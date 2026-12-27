@@ -45,6 +45,8 @@ pub(crate) fn dropped<S: HasField>(paths: &[PathBuf], state: &mut S, tx: &mut Tx
         let field = state.field_mut();
         if let Some(at) = hit.and_then(|hit| field.byte_of(hit.key()?, hit.offset())) {
             let at = field.past(at, at);
+            let selected = field.note.selected();
+            let at = if (selected.start..=selected.end).contains(&at) { selected.end } else { at };
             field.note.select(at, at);
         }
         tx.focus(field.key, false);
@@ -58,7 +60,8 @@ fn give<S: HasField>(state: &mut S, pictures: Vec<Given>, tx: &mut Tx) -> bool {
     }
     if !state.field().note.selected().is_empty() {
         edit(state, tx, |field, tx| {
-            field.note.insert("");
+            let end = field.note.selected().end;
+            field.note.select(end, end);
             field.changed(tx);
             true
         });

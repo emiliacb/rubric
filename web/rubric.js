@@ -724,6 +724,8 @@ export class Editor {
     const text = this.#dragging ? note.selected : event.dataTransfer.getData("text/plain");
     if (at === null) return;
     if (!this.#dragging && picturesOf(event.dataTransfer).length) {
+      const [from, to] = [note.anchor, note.head].sort((a, b) => a - b);
+      if (at >= from && at <= to) at = to;
       note.select(at, at);
       this.#show();
       this.#give(event.dataTransfer);
@@ -747,7 +749,12 @@ export class Editor {
     if (!this.#onPictures || !pictures.length) return false;
     this.#recover();
     this.#take();
-    if (this.note.anchor !== this.note.head) this.#draw(this.note.insert(""));
+    const { anchor, head } = this.note;
+    if (anchor !== head) {
+      const end = Math.max(anchor, head);
+      this.note.select(end, end);
+      this.#show();
+    }
     this.#write(this.note.wait(), pictures);
     return true;
   }

@@ -543,18 +543,19 @@ test("a picture that is pasted is written where it was, whatever is written befo
   await browser.key("shift+right");
   expect(await paste([["a.png", "image/png"], ["b.txt", "text/plain"], ["c.svg", "image/svg+xml"]])).toBe(false);
   expect(await given()).toEqual(["a.png c.svg"]);
-  expect((await note()).text).toBe("oe two");
+  // What was selected stays, since the program can answer nothing.
+  expect(await note()).toEqual({ text: "one two", at: [2, 2] });
   await browser.type("X");
   await paste([["d.png", "image/png"]]);
   await browser.type("Y");
   await say(1, "![d]()");
-  expect(await both()).toEqual(["oX![d]()Ye two", "oX![d]()Ye two"]);
+  expect(await both()).toEqual(["onX![d]()Ye two", "onX![d]()Ye two"]);
   await browser.type("Z");
   await say(0, "![a]()");
-  expect(await both()).toEqual(["o![a]()X![d]()YZe two", "o![a]()X![d]()YZe two"]);
-  expect((await note()).at).toEqual([16, 16]);
+  expect(await both()).toEqual(["on![a]()X![d]()YZe two", "on![a]()X![d]()YZe two"]);
+  expect((await note()).at).toEqual([17, 17]);
   await browser.key("cmd+z");
-  expect((await note()).text).toBe("oX![d]()YZe two");
+  expect((await note()).text).toBe("onX![d]()YZe two");
   expect(await browser.errors).toEqual([]);
 });
 
@@ -603,6 +604,11 @@ test("a file that is dropped is written where it falls, and never opens", async 
   await drop(import.meta.path);
   expect(await given()).toHaveLength(1);
   expect((await note()).text).toBe("one![]() two");
+  // Over a selection it goes to its end.
+  await browser.value('editor.open("one two")');
+  await browser.key("cmd+a");
+  await drop(join(import.meta.dir, "previews/dot.png"));
+  expect(await note()).toEqual({ text: "one two", at: [7, 7] });
 });
 
 const CARDS = { name: "cards", address: "/cards", card: [{ starts: "[[", route: "GET /note?of=" }, { starts: "https://", route: "GET /page?of=" }] };

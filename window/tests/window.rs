@@ -852,22 +852,24 @@ fn a_picture_that_is_pasted_is_written_where_it_was() {
     person.key("right");
     person.key("shift+right");
     person.key("cmd+v");
+    // What was selected stays, since the app can answer nothing.
+    assert_eq!(person.note(), ("one two".into(), 2, 2));
     assert_eq!(person.names(), [format!("{} bytes", png.len())]);
     person.write("X");
     person.key("cmd+v");
     person.write("Y");
     person.write_given(1, Some("![2]()"));
     person.write_given(0, Some("![1]()"));
-    assert_eq!(person.note(), ("o![1]()X![2]()Ye two".into(), 15, 15));
+    assert_eq!(person.note(), ("on![1]()X![2]()Ye two".into(), 16, 16));
     person.key("cmd+z");
-    assert_eq!(person.note().0, "oX![2]()Ye two");
+    assert_eq!(person.note().0, "onX![2]()Ye two");
     // A file comes with its name, and a text of Office with a picture of it.
     person.copy(ClipboardContent::new("a.png").with_files(["/x/a.PNG".into(), "/x/b.txt".into()]));
     person.key("cmd+v");
     assert_eq!(person.names()[2..], ["/x/a.PNG"]);
     person.copy(ClipboardContent::new("words").with_html("<b>words</b>").with_image(image()));
     person.key("cmd+v");
-    assert_eq!(person.note().0, "oX![2]()Ywordse two");
+    assert_eq!(person.note().0, "onX![2]()Ywordse two");
     // What is not kept writes nothing, nor what comes after the message was sent.
     let changes = person.window.state_mut().changes;
     person.write_given(2, None);
@@ -893,6 +895,13 @@ fn a_file_that_is_dropped_is_written_where_it_falls() {
     assert_eq!(person.names(), ["/x/b.jpg"]);
     person.write_given(0, Some("![]()"));
     assert_eq!(person.note(), ("one two\n![]()three".into(), 13, 13));
+    // Over a selection it goes to its end.
+    person.window.update(|ui, tx| ui.field.open("one two\nthree", tx));
+    person.window.step_frame().unwrap();
+    person.key("cmd+a");
+    person.window.runtime_mut().drop_files(vec!["/x/d.png".into()], Some((22.0, middle)));
+    person.window.step_frames(3).unwrap();
+    assert_eq!(person.note(), ("one two\nthree".into(), 13, 13));
 }
 
 #[test]
