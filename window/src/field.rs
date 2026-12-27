@@ -134,6 +134,15 @@ pub fn replace<S: HasField>(state: &mut S, from: usize, to: usize, text: &str, t
     });
 }
 
+/// Another line, which goes on with a list, as Enter makes it when the app does not take it. Answers whether it did: what is composed has the key.
+pub fn enter<S: HasField>(state: &mut S, tx: &mut Tx) -> bool {
+    state.field().composed.is_empty() && edit(state, tx, |field, tx| {
+        field.note.enter();
+        field.changed(tx);
+        true
+    })
+}
+
 impl Field {
     pub fn new(key: &'static str, text: &str, styler: Styler) -> Self {
         Self { note: Note::new(text), shows_marks: false, theme: Theme::default(), scroller: None, limit: None, hint: String::new(), opens_links: true, hides_cursor: Cell::new(false), picture: Box::new(|_| None), options: Options::default(), cards: Cards::default(), peek: Peek::default(), key, styles: styles(), styler, composed: String::new(), is_focused: false, held: None, pressed: 0, link: None, before: None, top: 0.0, width: 0.0, cursor: [0.0; 4], column: None }
