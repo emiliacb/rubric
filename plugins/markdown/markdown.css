@@ -9,47 +9,47 @@
   --markdown-code-font: ui-monospace, Menlo, Consolas, monospace;
 }
 
-.rubric :is(.heading-1, .heading-2, .heading-3, .heading-4, .heading-5, .heading-6) { font-weight: 650; line-height: 1.5; }
-.rubric .heading-1 { font-size: var(--markdown-heading-1); }
-.rubric .heading-2 { font-size: var(--markdown-heading-2); }
-.rubric .heading-3 { font-size: var(--markdown-heading-3); }
-.rubric .heading-4 { font-size: var(--markdown-heading-4); }
-.rubric .heading-5 { font-size: var(--markdown-heading-5); }
-.rubric .heading-6 { font-size: var(--markdown-heading-6); }
+.rubric :is(.rubric-heading-1, .rubric-heading-2, .rubric-heading-3, .rubric-heading-4, .rubric-heading-5, .rubric-heading-6) { font-weight: 650; line-height: 1.5; }
+.rubric .rubric-heading-1 { font-size: var(--markdown-heading-1); }
+.rubric .rubric-heading-2 { font-size: var(--markdown-heading-2); }
+.rubric .rubric-heading-3 { font-size: var(--markdown-heading-3); }
+.rubric .rubric-heading-4 { font-size: var(--markdown-heading-4); }
+.rubric .rubric-heading-5 { font-size: var(--markdown-heading-5); }
+.rubric .rubric-heading-6 { font-size: var(--markdown-heading-6); }
 
-.rubric .bold { font-weight: 650; }
-.rubric .italic { font-style: italic; }
-.rubric .strike { text-decoration: line-through; }
-.rubric .link { color: var(--rubric-accent); cursor: pointer; }
-.rubric :is(.mark, .number, .task, .bullet) { color: var(--rubric-quiet); }
-.rubric .done:not(.task) { color: var(--rubric-quiet); text-decoration: line-through; }
+.rubric .rubric-bold { font-weight: 650; }
+.rubric .rubric-italic { font-style: italic; }
+.rubric .rubric-strike { text-decoration: line-through; }
+.rubric .rubric-link { color: var(--rubric-accent); cursor: pointer; }
+.rubric :is(.rubric-mark, .rubric-number, .rubric-task, .rubric-bullet) { color: var(--rubric-quiet); }
+.rubric .rubric-done:not(.rubric-task) { color: var(--rubric-quiet); text-decoration: line-through; }
 
-.rubric .quote { border-left: 3px solid var(--rubric-line); padding-left: 0.8em; }
+.rubric .rubric-quote { border-left: 3px solid var(--rubric-line); padding-left: 0.8em; }
 
-.rubric .fence { background: var(--rubric-fill); padding: 0 0.8em; }
-.rubric .fence:not(.fence + .fence) { border-top-left-radius: 6px; border-top-right-radius: 6px; }
-.rubric .fence:not(:has(+ .fence)) { border-bottom-left-radius: 6px; border-bottom-right-radius: 6px; }
-.rubric :is(.fence, .code) { font-family: var(--markdown-code-font); }
+.rubric .rubric-fence { background: var(--rubric-fill); padding: 0 0.8em; }
+.rubric .rubric-fence:not(.rubric-fence + .rubric-fence) { border-top-left-radius: 6px; border-top-right-radius: 6px; }
+.rubric .rubric-fence:not(:has(+ .rubric-fence)) { border-bottom-left-radius: 6px; border-bottom-right-radius: 6px; }
+.rubric :is(.rubric-fence, .rubric-code) { font-family: var(--markdown-code-font); }
 /* Its own height would move the line. */
-.rubric .code { background: var(--rubric-fill); border-radius: 4px; font-size: 0.88em; line-height: 1; }
+.rubric .rubric-code { background: var(--rubric-fill); border-radius: 4px; font-size: 0.88em; line-height: 1; }
 
-.rubric .rule.blank { background: linear-gradient(var(--rubric-line), var(--rubric-line)) center / 100% 1px no-repeat; }
+.rubric .rubric-rule.rubric-blank { background: linear-gradient(var(--rubric-line), var(--rubric-line)) center / 100% 1px no-repeat; }
 
 /* While its marks hide, each line is a row and each "|" the space between two cells, so the browser gives a column the same width in all of them. */
-.rubric .header { font-weight: 650; }
-.rubric .bar { color: var(--rubric-quiet); }
-.rubric .table:has(> .bar.hidden) { display: table-row; overflow-wrap: break-word; }
-.rubric .table .bar.hidden { display: table-cell; min-width: 1.2em; max-width: 1.2em; overflow: hidden; white-space: nowrap; color: transparent; }
-.rubric .table .bar.hidden:first-child { min-width: 0; max-width: 0; }
-.rubric .table:has(> .bar.hidden):not(:has(> .bar:first-child))::before { content: ""; display: table-cell; }
-.rubric .table.rule .mark.hidden { display: inline; font-size: 0; line-height: 0; }
+.rubric .rubric-header { font-weight: 650; }
+.rubric .rubric-bar { color: var(--rubric-quiet); }
+.rubric .rubric-table:has(> .rubric-bar.rubric-hidden) { display: table-row; overflow-wrap: break-word; }
+.rubric .rubric-table .rubric-bar.rubric-hidden { display: table-cell; min-width: 1.2em; max-width: 1.2em; overflow: hidden; white-space: nowrap; color: transparent; }
+.rubric .rubric-table .rubric-bar.rubric-hidden:first-child { min-width: 0; max-width: 0; }
+.rubric .rubric-table:has(> .rubric-bar.rubric-hidden):not(:has(> .rubric-bar:first-child))::before { content: ""; display: table-cell; }
+.rubric .rubric-table.rubric-rule .rubric-mark.rubric-hidden { display: inline; font-size: 0; line-height: 0; }
 
 /* A bullet and a box are drawn over the letters that they stand for, in a place of the same width, so nothing moves when these are seen. */
-.rubric :is(.bullet, .task) { display: inline-block; width: 0.7em; text-align: center; white-space: pre; }
-.rubric .task { width: 1.25em; }
-.rubric :is(.bullet, .task).hidden { display: inline-block; position: relative; color: transparent; }
-.rubric :is(.bullet, .task).hidden::before { content: ""; position: absolute; left: 50%; top: 50%; translate: -50% -50%; }
-.rubric .bullet.hidden::before { width: 0.3em; height: 0.3em; border-radius: 50%; background: var(--rubric-quiet); }
-.rubric .task.hidden::before { width: 0.9em; height: 0.9em; box-sizing: border-box; border: 1.5px solid var(--rubric-quiet); border-radius: 4px; }
-.rubric .task.done.hidden::before { border-color: var(--rubric-accent); background: var(--rubric-accent); }
-.rubric .task.done.hidden::after { content: ""; position: absolute; left: 50%; top: 50%; width: 0.25em; height: 0.45em; border: solid light-dark(#fff, #111); border-width: 0 2px 2px 0; translate: -50% -60%; rotate: 45deg; }
+.rubric :is(.rubric-bullet, .rubric-task) { display: inline-block; width: 0.7em; text-align: center; white-space: pre; }
+.rubric .rubric-task { width: 1.25em; }
+.rubric :is(.rubric-bullet, .rubric-task).rubric-hidden { display: inline-block; position: relative; color: transparent; }
+.rubric :is(.rubric-bullet, .rubric-task).rubric-hidden::before { content: ""; position: absolute; left: 50%; top: 50%; translate: -50% -50%; }
+.rubric .rubric-bullet.rubric-hidden::before { width: 0.3em; height: 0.3em; border-radius: 50%; background: var(--rubric-quiet); }
+.rubric .rubric-task.rubric-hidden::before { width: 0.9em; height: 0.9em; box-sizing: border-box; border: 1.5px solid var(--rubric-quiet); border-radius: 4px; }
+.rubric .rubric-task.rubric-done.rubric-hidden::before { border-color: var(--rubric-accent); background: var(--rubric-accent); }
+.rubric .rubric-task.rubric-done.rubric-hidden::after { content: ""; position: absolute; left: 50%; top: 50%; width: 0.25em; height: 0.45em; border: solid light-dark(#fff, #111); border-width: 0 2px 2px 0; translate: -50% -60%; rotate: 45deg; }
