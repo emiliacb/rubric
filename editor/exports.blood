@@ -61,6 +61,10 @@ pub fn insert(note: u64, text: [u8], mut out: [u32]) -> u32 {
     act(note, mut out) { mut n => n.insert(added) }
 }
 
+/// Does what the Enter key does.
+@export("rubric_enter")
+pub fn enter(note: u64, mut out: [u32]) -> u32 { act(note, mut out) { mut n => n.enter(markdown.finder()) } }
+
 /// Writes the text where the one from `from` to `to` was. It is undone alone, and the selection comes back as it was.
 @export("rubric_replace")
 pub fn replace(note: u64, from: u32, to: u32, text: [u8], mut out: [u32]) -> u32 {

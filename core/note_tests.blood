@@ -59,7 +59,13 @@ priv fn now(n: Note) -> str {
 priv fn bytes(s: str) -> std.bytes.Bytes { clean(s) ?? std.bytes.Bytes.new() }
 
 /// A plugin made up for the tests: lines with only "%" open and close a block, one that starts with "!" is out of it, and what is in "()" has a style and hides its marks.
-priv fn blocks() -> Finder { Finder { next: block_after, find: block_in, joins: is_in_block } }
+priv fn blocks() -> Finder { Finder { next: block_after, find: block_in, joins: is_in_block, enter: enter_in } }
+
+/// Enter goes on with ")", and takes away a line that is only that.
+priv fn enter_in(line: [u8], _state: u32, at: u64) -> Enter {
+    if line.len() == 1 && line[0] == ')' { return Enter { from: at - 1, text: std.bytes.Bytes.new() } }
+    Enter { from: at, text: bytes(if line.len() > 0 { "\n)" } else { "\n" }) }
+}
 
 priv fn block_after(line: [u8], state: u32) -> u32 {
     if line.len() == 1 && line[0] == '%' { 1 - state } else if is_in_block(line, state) { 1 } else { 0 }
@@ -215,6 +221,22 @@ test "a mark is seen while the selection touches what it marks" {
     for (from, to) in [(0u64, 2u64), (4, 4), (5, 5), (0, 9)] { assert seen(n, 0, 1, from, to) == "0:a (3b1)3 c\n" }
     for (from, to) in [(0u64, 1u64), (6, 9), (1, 0)] { assert seen(n, 0, 1, from, to) == "0:a <(>b1<)> c\n" }
     assert seen(n, 1, 9, 0, 0) == "0:d\n"
+}
+
+test "enter writes what the plugin says, and it is undone" {
+    let n = note("ab\ncd")
+    assert n.select(1, 4)
+    for wanted in ["a\n)d", "a\n)d"] {
+        let .Some(change) = n.enter(blocks()) else { return }
+        n.follow(change, blocks())
+        assert n.text.to_str()? == wanted && n.anchor == 3 && n.head == 3
+        n.follow(n.undo(), blocks())
+        assert n.text.to_str()? == "ab\ncd" && n.anchor == 1 && n.head == 4
+    }
+    let list = note("a\n)")
+    assert list.select(3, 3)
+    assert list.enter(blocks()) is .Some(_)
+    assert list.text.to_str()? == "a\n" && list.head == 2
 }
 
 test "a link is found by any place that touches it" {
