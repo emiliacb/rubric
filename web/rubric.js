@@ -470,7 +470,7 @@ export class Editor {
     const line = this.#lines[index];
     const names = (bits) => this.note.styles.filter((_, i) => bits & 1 << i).map((name) => `rubric-${name}`).join(" ");
     const isWords = (bits) => !["fence", "code", "mark"].some((name) => bits & 1 << this.note.styles.indexOf(name));
-    const pictures = this.#picturesIn(index, parts);
+    const pictures = this.#picturesIn(index, parts, style);
     const card = this.#cardIn(index, parts);
     const key = `${card?.path} ${style} ${parts.map((part) => `${part.text.length} ${part.style}`)} ${pictures.map(({ text, found }) => `${text} ${Boolean(found)}`)}`;
     const old = this.#looks.get(line);
@@ -510,10 +510,10 @@ export class Editor {
     return path ? { ...alone, path } : null;
   }
 
-  /** The pictures of a line that can be loaded, with the first and the last of the parts where each one is written. One that the program has not is what a plugin says of it: another picture, or the `path` of a card. */
-  #picturesIn(index, parts) {
+  /** The pictures of a line that can be loaded, with the first and the last of the parts where each one is written. One that the program has not is what a plugin says of it: another picture, or the `path` of a card, which has no room in a table. */
+  #picturesIn(index, parts, looks) {
     const { note } = this;
-    const [bit, mark] = ["picture", "mark"].map((name) => 1 << note.styles.indexOf(name));
+    const [bit, mark, table] = ["picture", "mark", "table"].map((name) => 1 << note.styles.indexOf(name));
     if (!parts.some(({ style }) => style & bit)) return [];
     const [low, high] = this.#near ? [Math.min(...this.#near), Math.max(...this.#near)] : [1, 0];
     const pictures = [];
@@ -530,7 +530,7 @@ export class Editor {
         const isAway = low > high || high < link.from || low > link.to;
         const hasFailed = this.#failed.has(link.text);
         const own = hasFailed ? null : this.#pictureOf(link.text);
-        const path = own || hasFailed || this.#marks ? "" : this.#cards.pathOf(link.from + 1, !isAway);
+        const path = own || hasFailed || this.#marks || looks & table ? "" : this.#cards.pathOf(link.from + 1, !isAway);
         const found = own ?? this.#cards.pictureOf(path);
         pictures.push({ ...link, found: typeof found === "string" ? { src: found } : found, path, first: i, last: i, isAway });
       }

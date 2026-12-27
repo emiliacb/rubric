@@ -745,6 +745,11 @@ test("a note that is shown inside of another one is drawn by the program, as hig
   expect(await browser.errors).toEqual([]);
 });
 
+test("what the program has not gets no card in a table", async () => {
+  await startCards("| a |\n|---|\n| ![[b no]] |\nend");
+  expect([await asked(), await cards()]).toEqual([[], []]);
+});
+
 test("a card of a link after blanks opens it", async () => {
   await startCards("   [[a]]\nend");
   await answer(0, { title: "A" });
