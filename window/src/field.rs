@@ -6,6 +6,7 @@ use std::rc::Rc;
 use rune::text::TextHighlight;
 use rune::{Cx, Drag, El, GrowthSpec, Ime, InlineAlign, InlineBox, Key, KeyEvent, Phase, ScrollSpec, Span, SurfaceFit, TextDecoration, TextHit, TextStyle, Tx};
 
+use crate::options::{self, Options};
 use crate::note::{Link, Look, Note, Unit, styles};
 use crate::style::{Colors, Sign, Style, Styler, Theme};
 
@@ -21,6 +22,7 @@ pub struct Field {
     pub scroller: Option<String>,
     /// What is drawn for the address of a picture. It is seen as a link if there is none, or if it could not be read.
     pub picture: Pictures,
+    pub(crate) options: Options,
     /// The name of its element.
     key: &'static str,
     /// The names of the styles that the core gives, and what draws each one.
@@ -28,7 +30,7 @@ pub struct Field {
     styler: Styler,
     /// What is being composed, which is not yet in the text.
     composed: String,
-    is_focused: bool,
+    pub(crate) is_focused: bool,
     /// The selection whose marks were seen when the mouse was pressed. They stay until it is left, so that what is under it does not move.
     held: Option<Option<(usize, usize)>>,
     /// The byte where the mouse was pressed.
@@ -39,7 +41,7 @@ pub struct Field {
     /// How much room the lines have.
     width: f32,
     /// Where the cursor was drawn, in the window.
-    cursor: [f32; 4],
+    pub(crate) cursor: [f32; 4],
     /// The side where the up and down keys go, while no other key is pressed.
     column: Option<f32>,
 }
@@ -69,14 +71,20 @@ pub trait HasField: 'static {
     fn focus_changed(&mut self, _is_focused: bool, _tx: &mut Tx) {}
     /// A link was pressed: its address, or the words between "[[" and "]]".
     fn link_pressed(&mut self, _link: &str, _tx: &mut Tx) {}
+    /// A plugin is asked. The app gives what it answers with `options::answered` and the same number.
+    fn request(&mut self, _number: u64, _method: &str, _path: &str, _body: &str, _tx: &mut Tx) {}
 }
 
 /// Does `f`, and tells the app if the text changed.
-fn edit<S: HasField>(state: &mut S, tx: &mut Tx, f: impl FnOnce(&mut Field, &mut Tx) -> bool) -> bool {
+pub(crate) fn edit<S: HasField>(state: &mut S, tx: &mut Tx, f: impl FnOnce(&mut Field, &mut Tx) -> bool) -> bool {
     let changes = state.field().note.changes;
     let done = f(state.field_mut(), tx);
-    if state.field().note.changes != changes {
+    let is_changed = state.field().note.changes != changes;
+    if is_changed {
         state.text_changed(tx);
+    }
+    if state.field().composed.is_empty() {
+        options::look(state, is_changed, tx);
     }
     done
 }
@@ -98,7 +106,7 @@ pub fn replace<S: HasField>(state: &mut S, from: usize, to: usize, text: &str, t
 
 impl Field {
     pub fn new(key: &'static str, text: &str, styler: Styler) -> Self {
-        Self { note: Note::new(text), shows_marks: false, theme: Theme::default(), scroller: None, picture: Box::new(|_| None), key, styles: styles(), styler, composed: String::new(), is_focused: false, held: None, pressed: 0, link: None, before: None, width: 0.0, cursor: [0.0; 4], column: None }
+        Self { note: Note::new(text), shows_marks: false, theme: Theme::default(), scroller: None, picture: Box::new(|_| None), options: Options::default(), key, styles: styles(), styler, composed: String::new(), is_focused: false, held: None, pressed: 0, link: None, before: None, width: 0.0, cursor: [0.0; 4], column: None }
     }
 
     /// The text of a line as it is seen, without the marks that hide.
@@ -149,15 +157,19 @@ impl Field {
         true
     }
 
-    fn changed(&mut self, tx: &mut Tx) {
+    pub(crate) fn changed(&mut self, tx: &mut Tx) {
         self.column = None;
         self.show(tx);
     }
 
     fn show(&self, tx: &mut Tx) {
-        let (line, _) = self.note.place_of(self.note.head);
-        tx.scroll_into_view_in(self.scroller.as_deref().unwrap_or(self.key), format!("{}/lines/{}/cursor", self.key, self.note.lines[line].id));
+        tx.scroll_into_view_in(self.scroller.as_deref().unwrap_or(self.key), self.cursor_key());
         tx.instant();
+    }
+
+    fn cursor_key(&self) -> String {
+        let (line, _) = self.note.place_of(self.note.head);
+        format!("{}/lines/{}/cursor", self.key, self.note.lines[line].id)
     }
 
     fn text_selected(&self) -> String {
@@ -295,7 +307,7 @@ struct Piece<'a> {
 }
 
 fn pressed<S: HasField>(state: &mut S, event: &KeyEvent, tx: &mut Tx) -> bool {
-    edit(state, tx, |field, tx| press::<S>(field, event, tx))
+    options::pressed(state, event, tx) || edit(state, tx, |field, tx| press::<S>(field, event, tx))
 }
 
 fn press<S: HasField>(field: &mut Field, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -377,6 +389,7 @@ fn go_to_line<S: HasField>(field: &mut Field, down: bool, extend: bool, tx: &mut
         }
         field.show(tx);
         field.column = Some(x);
+        options::look(state, false, tx);
     });
 }
 
@@ -447,6 +460,7 @@ fn select_to<S: HasField>(field: &Field, drag: &Drag, tx: &mut Tx) {
             field.note.move_by(unit, !is_at_end, false);
             field.note.move_by(unit, is_at_end, true);
             field.changed(tx);
+            options::look(state, false, tx);
             return;
         }
         let Some(head) = hit.and_then(|hit| field.byte_of(hit.key()?, hit.offset())) else { return };
@@ -456,6 +470,7 @@ fn select_to<S: HasField>(field: &Field, drag: &Drag, tx: &mut Tx) {
         let anchor = if extends { field.note.anchor } else { field.pressed };
         field.note.select(field.past(anchor, head), field.past(head, anchor));
         field.changed(tx);
+        options::look(state, false, tx);
     });
 }
 
@@ -682,6 +697,7 @@ pub fn view<S: HasField>(state: &S, cx: &mut Cx<S>) -> El {
             let field = state.field_mut();
             field.is_focused = is_focused;
             field.composed.clear();
+            field.options.close();
             state.focus_changed(is_focused, tx);
         })
         .on_key(pressed::<S>)

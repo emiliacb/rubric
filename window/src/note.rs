@@ -17,6 +17,10 @@ unsafe extern "C" {
     fn rubric_enter(note: u64, out: *mut u32, places: usize) -> u32;
     fn rubric_link(note: u64, at: u32, out: *mut u32, places: usize) -> u32;
     fn rubric_styles(out: *mut u8, room: usize) -> u32;
+    fn rubric_check(manifest: *const u8, size: usize, out: *mut u8, room: usize) -> u32;
+    fn rubric_question(note: u64, manifest: *const u8, size: usize, out: *mut u8, room: usize) -> u32;
+    fn rubric_options(answer: *const u8, size: usize) -> u32;
+    fn rubric_choose(note: u64, manifest: *const u8, length: usize, chosen: *const u8, size: usize, out: *mut u32, places: usize) -> u32;
 }
 
 const LOST: u32 = 0;
@@ -57,6 +61,23 @@ pub struct Part {
 pub struct Link {
     pub range: Range<usize>,
     pub target: String,
+}
+
+/// What a plugin says of itself, as the core reads it.
+pub struct Manifest(Vec<u8>);
+
+impl Manifest {
+    pub fn new(texts: &[String]) -> Result<Self, String> {
+        let fields = fields_of(texts);
+        let mut why = [0; 200];
+        let code = unsafe { rubric_check(fields.as_ptr(), fields.len(), why.as_mut_ptr(), why.len()) };
+        if code == DONE { Ok(Self(fields)) } else { Err(String::from_utf8_lossy(&why[..(code as usize).clamp(1, why.len()) - 1]).into()) }
+    }
+}
+
+/// Each text with a byte after it that no text has.
+fn fields_of<'a>(texts: impl IntoIterator<Item = &'a String>) -> Vec<u8> {
+    texts.into_iter().flat_map(|text| text.bytes().chain([0xff])).collect()
 }
 
 pub struct Note {
@@ -162,6 +183,30 @@ impl Note {
 
     pub fn replace(&mut self, from: usize, to: usize, text: &str) {
         self.act(|core, out| unsafe { rubric_replace(core, from as u32, to as u32, text.as_ptr(), text.len(), out, 5) });
+    }
+
+    /// The path that a plugin is asked where the cursor is.
+    pub fn question(&self, plugin: &Manifest) -> Option<String> {
+        let mut path = vec![0; 1000];
+        loop {
+            let size = unsafe { rubric_question(self.core, plugin.0.as_ptr(), plugin.0.len(), path.as_mut_ptr(), path.len()) } as usize;
+            let fits = size <= path.len();
+            path.resize(size, 0);
+            if fits {
+                return String::from_utf8(path).ok().filter(|path| !path.is_empty());
+            }
+        }
+    }
+
+    /// How many options of an answer are shown, from the title, the text and what is written of each one. Nothing if any of them is wrong.
+    pub fn shown_of<'a>(texts: impl IntoIterator<Item = &'a String>) -> Option<usize> {
+        let fields = fields_of(texts);
+        (unsafe { rubric_options(fields.as_ptr(), fields.len()) } as usize).checked_sub(1)
+    }
+
+    /// Writes what was chosen where its question is.
+    pub fn choose(&mut self, plugin: &Manifest, chosen: &str) {
+        self.act(|core, out| unsafe { rubric_choose(core, plugin.0.as_ptr(), plugin.0.len(), chosen.as_ptr(), chosen.len(), out, 5) });
     }
 
     pub fn select(&mut self, anchor: usize, head: usize) {

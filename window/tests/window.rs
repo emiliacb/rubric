@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use rubric_window::field::{self, Field, HasField, Picture, view};
 use rubric_window::markdown;
+use rubric_window::options;
 use rubric_window::style::{Colors, Theme};
 use rune::rune_json::{Value, parse_owned};
 use rune::tooling::{HeadlessStepper, HeadlessStepperConfig};
@@ -14,6 +15,10 @@ struct Ui {
     changes: usize,
     links: Vec<String>,
     focus: Vec<bool>,
+    /// The number and the path of each question to a plugin.
+    asked: Vec<(u64, String)>,
+    /// What the plugin answers at once.
+    answer: Option<&'static str>,
 }
 
 impl HasField for Ui {
@@ -32,12 +37,21 @@ impl HasField for Ui {
     fn link_pressed(&mut self, link: &str, _: &mut Tx) {
         self.links.push(link.into());
     }
+    fn request(&mut self, number: u64, method: &str, path: &str, body: &str, tx: &mut Tx) {
+        assert_eq!((method, body), ("GET", ""));
+        self.asked.push((number, path.into()));
+        if let Some(answer) = self.answer {
+            options::answered(self, number, Some(answer), tx);
+        }
+    }
 }
 
 /// Only the field, or a page that scrolls and has the field between other things.
 fn page(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     let field = view(ui, cx);
-    let Some(key) = ui.field.scroller.clone() else { return field };
+    let Some(key) = ui.field.scroller.clone() else {
+        return rune::col().w_full().h_full().child(rune::el().w_full().grow(1.0).child(field)).children(options::options(ui, cx));
+    };
     rune::col().key(key).w_full().h_full().scroll(ScrollSpec::default()).child(rune::el().h(100.0)).child(field).child(rune::el().key("end").h(100.0))
 }
 
@@ -51,7 +65,7 @@ impl Person {
     }
 
     fn with(text: &str, dark: bool) -> Self {
-        let app = App::new(AppSpec::new("test", (800.0, 600.0), || Ui { field: Field::new("note", "", markdown::style), changes: 0, links: Vec::new(), focus: Vec::new() }, page)).on_ime(field::ime::<Ui>);
+        let app = App::new(AppSpec::new("test", (800.0, 600.0), || Ui { field: Field::new("note", "", markdown::style), changes: 0, links: Vec::new(), focus: Vec::new(), asked: Vec::new(), answer: None }, page)).on_ime(field::ime::<Ui>);
         let mut window = HeadlessStepper::new(app, HeadlessStepperConfig { size: Some((800.0, 600.0)), scale: 2.0, dark, ..Default::default() }).unwrap();
         window.state_mut().field = Field::new("note", text, markdown::style);
         window.step_frame().unwrap();
@@ -85,6 +99,8 @@ impl Person {
             "backspace" => Key::Backspace,
             "delete" => Key::Delete,
             "enter" => Key::Enter,
+            "tab" => Key::Tab,
+            "escape" => Key::Escape,
             letter => Key::Command(letter.chars().next().unwrap()),
         };
         self.press(key, mods);
@@ -114,6 +130,18 @@ impl Person {
             self.window.runtime_mut().pointer_up(x, y);
         }
         self.window.step_frame().unwrap();
+    }
+
+    /// Answers the question of that place in the ones that were asked.
+    fn answer(&mut self, at: usize, answer: Option<&str>) {
+        self.window.update(|ui, tx| options::answered(ui, ui.asked[at].0, answer, tx));
+        self.window.step_frames(2).unwrap();
+    }
+
+    /// Whether the list is seen.
+    fn has_list(&mut self) -> bool {
+        self.window.step_frame().unwrap();
+        self.window.runtime_mut().find("rubric-options").is_some()
     }
 
     /// Leaves in dist/ what is seen, to look at it.
@@ -445,6 +473,90 @@ fn a_picture_is_seen_with_its_size_and_never_bigger_than_it_is() {
         assert_eq!(person.note().2, head, "{key}");
     }
     assert_eq!(person.note().0, text);
+}
+
+const LINKS: &str = r#"{ "name": "links", "address": "/links", "complete": [{ "starts": "[[", "ends": "]]", "route": "GET /find?q=" }, { "starts": "@", "route": "GET /names?q=" }] }"#;
+
+fn person_with_links(text: &str) -> Person {
+    let mut person = Person::new(text);
+    options::add_plugin(&mut person.window.state_mut().field, LINKS).unwrap();
+    person
+}
+
+#[test]
+fn a_link_is_completed_with_what_a_plugin_answers() {
+    let mut person = person_with_links("");
+    person.write("a [[tw o");
+    let paths: Vec<_> = person.window.state_mut().asked.iter().map(|(_, path)| path.clone()).collect();
+    assert_eq!(paths, ["", "t", "tw", "tw%20", "tw%20o"].map(|words| format!("/links/find?q={words}")));
+    assert!(!person.has_list());
+    let all = r#"[{ "title": "Two", "text": "in one", "insert": "two" }, { "title": "Three" }, { "title": "A very long name of a page that does not fit", "text": "Archive of old things" }]"#;
+    person.answer(4, Some(all));
+    assert!(person.has_list());
+    person.picture("window-options.png");
+    for key in ["down", "down", "down", "up", "up", "enter"] {
+        person.key(key);
+    }
+    assert_eq!(person.note(), ("a [[Three]]".into(), 11, 11));
+    assert!(!person.has_list());
+    person.key("cmd+z");
+    assert_eq!(person.note().0, "a [[tw o");
+    // The mouse chooses too, and the field keeps the keys.
+    person.answer(5, Some(all));
+    let (x, y) = person.window.runtime_mut().find("rubric-options/0").unwrap();
+    person.press_at(x, y, 1);
+    person.write(" b");
+    assert_eq!(person.note().0, "a [[two]] b");
+}
+
+#[test]
+fn an_answer_that_is_late_wrong_or_never_comes_changes_nothing() {
+    let mut person = person_with_links("");
+    person.write("[[ab");
+    person.answer(2, Some(r#"[{ "title": "ab" }]"#));
+    person.answer(1, Some(r#"[{ "title": "a" }]"#));
+    assert!(person.has_list());
+    for (index, wrong) in [None, Some(""), Some("7"), Some("{}"), Some("[null]"), Some("[{}]"), Some(r#"[{ "title": 7 }]"#), Some(r#"[{ "title": "" }]"#), Some(r#"[{ "title": "a\nb" }]"#), Some(r#"[{ "title": "a", "insert": null }]"#), Some("[]")].into_iter().enumerate() {
+        person.write("c");
+        person.answer(3 + index, wrong);
+        assert!(!person.has_list(), "{wrong:?}");
+    }
+    person.write("d");
+    person.window.step_frames(6 * 60).unwrap();
+    person.answer(14, Some(r#"[{ "title": "too late" }]"#));
+    assert!(!person.has_list());
+    // Without a list the keys are of the note, and once it is shut it stays so until the cursor leaves.
+    person.write("e");
+    person.answer(15, Some(r#"[{ "title": "e" }]"#));
+    person.key("escape");
+    person.write("f");
+    assert_eq!(person.window.state_mut().asked.len(), 16);
+    person.key("enter");
+    assert_eq!(person.note().0, format!("[[ab{}def\n", "c".repeat(11)));
+    assert!(options::add_plugin(&mut person.window.state_mut().field, "{}").is_err());
+    let why = options::add_plugin(&mut person.window.state_mut().field, r#"{ "name": "x", "address": "x" }"#);
+    assert_eq!(why.unwrap_err(), "its address does not start with / or https://");
+}
+
+#[test]
+fn an_app_can_answer_at_once() {
+    let mut person = person_with_links("");
+    person.window.state_mut().answer = Some(r#"[{ "title": "Ann", "insert": "ann" }]"#);
+    person.write("hi @a");
+    assert!(person.has_list());
+    // It is below the cursor of now, also when what was written moved it.
+    let place = |person: &mut Person| person.window.runtime_mut().find("rubric-options").unwrap();
+    let (x, y) = place(&mut person);
+    person.press(Key::Text("mmmmmmmm".into()), Mods::NONE);
+    person.window.step_frame().unwrap();
+    assert!(place(&mut person).0 > x + 80.0 && place(&mut person).1 == y);
+    person.key("tab");
+    assert_eq!(person.note().0, "hi @ann");
+    assert!(!person.has_list());
+    person.write(" @");
+    assert!(person.has_list());
+    person.window.update(|_, tx| tx.blur());
+    assert!(!person.has_list());
 }
 
 #[test]
