@@ -37,7 +37,7 @@ editor.close();
 
 `core` can be a `WebAssembly.Module` too.
 
-In a window, `Field::new("note", &text, markdown::style)`, as in `window/src/main.rs`. `field.shows_marks` and `field::replace` do the same there, and `HasField::text_changed` is called when the text is another one. The colors and the sizes of a page are variables of CSS, like `--rubric-accent` and `--markdown-heading-1`.
+In a window, `Field::new("note", &text, markdown::style)`, as in `window/src/main.rs`. `field.shows_marks` and `field::replace` do the same there, and `HasField::text_changed` is called when the text is another one. `field.theme` has the font, the size, the height of a line, the padding and the colors. Inside a page of the app that scrolls, `field.scroller` is the key of what scrolls, and the field is as high as its text. The colors and the sizes of a page are variables of CSS, like `--rubric-accent` and `--markdown-heading-1`.
 
 ## The tests
 

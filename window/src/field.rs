@@ -3,16 +3,15 @@ use rune::text::TextHighlight;
 use rune::{Cx, Drag, El, GrowthSpec, Ime, InlineAlign, InlineBox, Key, KeyEvent, Phase, ScrollSpec, Span, TextDecoration, TextStyle, Tx};
 
 use crate::note::{Look, Note, Unit, styles};
-use crate::style::{Colors, Sign, Style, Styler};
-
-const SIZE: f32 = 18.0;
-/// How many times the size of its text a line is high.
-const HEIGHT: f32 = 1.5;
+use crate::style::{Colors, Sign, Style, Styler, Theme};
 
 pub struct Field {
     pub note: Note,
     /// The marks are always seen.
     pub shows_marks: bool,
+    pub theme: Theme,
+    /// The key of the element of the app that scrolls, if the field is as high as its text. Without it the field fills its place, and scrolls.
+    pub scroller: Option<&'static str>,
     /// The name of its element.
     key: &'static str,
     /// The names of the styles that the core gives, and what draws each one.
@@ -66,7 +65,7 @@ pub fn replace<S: HasField>(state: &mut S, from: usize, to: usize, text: &str, t
 
 impl Field {
     pub fn new(key: &'static str, text: &str, styler: Styler) -> Self {
-        Self { note: Note::new(text), shows_marks: false, key, styles: styles(), styler, composed: String::new(), is_focused: false, held: None, pressed: 0, cursor: [0.0; 4], column: None }
+        Self { note: Note::new(text), shows_marks: false, theme: Theme::default(), scroller: None, key, styles: styles(), styler, composed: String::new(), is_focused: false, held: None, pressed: 0, cursor: [0.0; 4], column: None }
     }
 
     /// The text of a line as it is seen, without the marks that hide.
@@ -124,7 +123,7 @@ impl Field {
 
     fn show(&self, tx: &mut Tx) {
         let (line, _) = self.note.place_of(self.note.head);
-        tx.scroll_into_view_in(self.key, format!("{}/cursor", self.note.lines[line].id));
+        tx.scroll_into_view_in(self.scroller.unwrap_or(self.key), format!("{}/lines/{}/cursor", self.key, self.note.lines[line].id));
         tx.instant();
     }
 
@@ -269,7 +268,8 @@ fn press<S: HasField>(field: &mut Field, event: &KeyEvent, tx: &mut Tx) -> bool 
 fn go_to_line<S: HasField>(field: &mut Field, down: bool, extend: bool, tx: &mut Tx) {
     let [left, top, _, height] = field.cursor;
     let x = field.column.unwrap_or(left);
-    let y = if down { top + height + SIZE / 2.0 } else { top - SIZE / 2.0 };
+    let step = field.theme.size / 2.0;
+    let y = if down { top + height + step } else { top - step };
     tx.text_at_in(field.key, x, y, true, move |state: &mut S, hit, tx| {
         let field = state.field_mut();
         let found = hit.and_then(|hit| field.byte_of(hit.key()?, hit.offset()));
@@ -337,8 +337,9 @@ fn line<S: HasField>(field: &Field, index: usize, places: &Places, colors: &Colo
     let note = &field.note;
     let look = note.look(index, field.near());
     let whole = field.style_of(&look, colors);
-    let size = SIZE * whole.size;
-    let height = (size * HEIGHT).round();
+    let theme = field.theme;
+    let size = theme.size * whole.size;
+    let height = (size * theme.height).round();
     let ink = whole.color.unwrap_or(colors.text);
     let (cursor_line, cursor_at) = places.cursor;
     let low = if places.from.0 < index { 0 } else if places.from.0 == index { places.from.1 } else { usize::MAX };
@@ -396,15 +397,15 @@ fn line<S: HasField>(field: &Field, index: usize, places: &Places, colors: &Colo
     if shows_cursor {
         highlights.push(TextHighlight::caret(cursor, colors.accent));
     }
-    let font = TextStyle::new(size, whole.weight).lh(height);
+    let font = TextStyle::new(size, whole.weight).family(theme.font).lh(height);
     let mut line = rune::text(text).key(note.lines[index].id.to_string()).font(font).color(ink).wrap_anywhere().w_full().spans(spans).text_decorations(struck).text_highlights(highlights);
     for (at, sign) in signs {
-        let (width, drawn) = draw_sign(sign, colors);
-        line = line.inline(at, InlineBox::new(width, SIZE).align(InlineAlign::TextCenter), drawn);
+        let (width, drawn) = draw_sign(sign, theme.size, colors);
+        line = line.inline(at, InlineBox::new(width, theme.size).align(InlineAlign::TextCenter), drawn);
     }
     if shows_cursor {
         // It is as high as its line, so that this is seen whole. In small letters that would make the line higher.
-        let tall = if size < SIZE { height - 2.0 } else { height };
+        let tall = if size < theme.size { height - 2.0 } else { height };
         let place = rune::el().key("cursor").size(0.0, tall).ime_cursor().on_layout(|state: &mut S, rect| state.field_mut().cursor = rect);
         line = line.inline(cursor, InlineBox::new(0.0, tall).align(InlineAlign::TextCenter), place);
     }
@@ -412,10 +413,10 @@ fn line<S: HasField>(field: &Field, index: usize, places: &Places, colors: &Colo
         // Lines that follow each other are one block, with round corners at its ends.
         let is_alone = |other: Option<usize>| other.filter(|&other| other < note.lines.len()).is_none_or(|other| field.style_of(&note.look(other, None), colors).fill.is_none());
         let (top, bottom) = (if is_alone(index.checked_sub(1)) { 6.0 } else { 0.0 }, if is_alone(Some(index + 1)) { 6.0 } else { 0.0 });
-        line = line.fill(fill).corners([top, top, bottom, bottom]).px(SIZE * 0.8);
+        line = line.fill(fill).corners([top, top, bottom, bottom]).px(theme.size * 0.8);
     }
     if whole.has_bar {
-        line = line.border_sides([0.0, 0.0, 0.0, 3.0], colors.line).px(SIZE * 0.8 + 3.0);
+        line = line.border_sides([0.0, 0.0, 0.0, 3.0], colors.line).px(theme.size * 0.8 + 3.0);
     }
     if whole.is_rule && is_blank {
         let across = rune::el().h(1.0).fill(colors.line).pin(Some(0.0), Some(height / 2.0), Some(0.0), None);
@@ -425,35 +426,34 @@ fn line<S: HasField>(field: &Field, index: usize, places: &Places, colors: &Colo
 }
 
 /// How wide a sign is, and what it draws.
-fn draw_sign(sign: Sign, colors: &Colors) -> (f32, El) {
-    let (width, side) = if sign == Sign::Bullet { (SIZE * 0.7, SIZE * 0.3) } else { (SIZE * 1.25, SIZE * 0.9) };
-    let shape = rune::el().size(side, side).pin(Some((width - side) / 2.0), Some((SIZE - side) / 2.0), None, None);
+fn draw_sign(sign: Sign, size: f32, colors: &Colors) -> (f32, El) {
+    let (width, side) = if sign == Sign::Bullet { (size * 0.7, size * 0.3) } else { (size * 1.25, size * 0.9) };
+    let shape = rune::el().size(side, side).pin(Some((width - side) / 2.0), Some((size - side) / 2.0), None, None);
     let shape = match sign {
         Sign::Bullet => shape.fill(colors.quiet).radius(side / 2.0),
         Sign::Box => shape.border(1.5, colors.quiet).radius(4.0),
-        Sign::Ticked => shape.fill(colors.accent).radius(4.0).child(rune::text("✓").font(TextStyle::new(SIZE * 0.7, 700.0).lh(side)).color(colors.back).align(rune::Align::Center).w_full()),
+        Sign::Ticked => shape.fill(colors.accent).radius(4.0).child(rune::text("✓").font(TextStyle::new(size * 0.7, 700.0).lh(side)).color(colors.back).align(rune::Align::Center).w_full()),
     };
     (width, rune::el().child(shape))
 }
 
-/// The field fills the place that it is in, and it scrolls.
 pub fn view<S: HasField>(state: &S, cx: &mut Cx<S>) -> El {
-    let colors = Colors::new(cx.system_dark());
-    let note = &state.field().note;
+    let field = state.field();
+    let theme = field.theme;
+    let colors = (theme.colors)(cx.system_dark());
+    let note = &field.note;
     let places = Places { cursor: note.place_of(note.head), from: note.place_of(note.selected().start), to: note.place_of(note.selected().end) };
     let rows = rune::col().key("lines").w_full().growth(GrowthSpec::default()).virtual_rows(
         note.lines.len(),
-        SIZE * HEIGHT,
+        theme.size * theme.height,
         |state: &S, index| state.field().note.lines[index].id.to_string().into(),
         move |state: &S, index| line::<S>(state.field(), index, &places, &colors),
     );
-    rune::col()
-        .key(state.field().key)
-        .w_full()
-        .h_full()
-        .padding(20.0)
+    let place = rune::col().key(field.key).w_full();
+    let place = if field.scroller.is_none() { place.h_full().scroll(ScrollSpec::default()) } else { place };
+    place
+        .padding(theme.padding)
         .fill(colors.back)
-        .scroll(ScrollSpec::default())
         .focusable(true)
         .on_focus_change(|state: &mut S, is_focused, _| {
             let field = state.field_mut();
