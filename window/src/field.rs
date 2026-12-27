@@ -8,7 +8,7 @@ use rune::{Cx, Drag, El, GrowthSpec, Ime, InlineAlign, InlineBox, Key, KeyEvent,
 
 use crate::cards::{self, Below, Cards};
 use crate::given::{self, Given};
-use crate::note::{Link, Look, Note, Unit, styles};
+use crate::note::{ERASES, Link, Look, Note, Unit, WROTE, styles};
 use crate::options::{self, Options};
 use crate::peek::{self, Peek};
 use crate::style::{Colors, Sign, Style, Styler, Theme};
@@ -254,6 +254,11 @@ impl Field {
         true
     }
 
+    /// Does what a key does beside what a plugin starts and ends, and answers whether it did something.
+    fn pair(&mut self, key: u32) -> bool {
+        self.options.plugins.iter().any(|plugin| self.note.pair(plugin, key))
+    }
+
     pub(crate) fn changed(&mut self, tx: &mut Tx) {
         self.column = None;
         self.peek.close();
@@ -438,9 +443,19 @@ fn press<S: HasField>(field: &mut Field, event: &KeyEvent, tx: &mut Tx) -> bool 
     let mods = event.mods;
     let unit = if mods.cmd { Unit::Line } else if mods.alt { Unit::Word } else { Unit::Letter };
     match &event.key {
-        Key::Text(text) if !mods.cmd && !mods.ctrl => field.note.insert(text),
+        Key::Text(text) if !mods.cmd && !mods.ctrl => {
+            let mut letters = text.chars();
+            let only = letters.next().filter(|_| letters.next().is_none());
+            if !only.is_some_and(|letter| field.pair(letter.into())) {
+                field.note.insert(text);
+                if only.is_some() {
+                    field.pair(WROTE);
+                }
+            }
+        }
         Key::Enter if mods.shift => field.note.insert("\n"),
         Key::Enter => field.note.enter(),
+        Key::Backspace if mods == Mods::NONE && field.pair(ERASES) => {}
         Key::Backspace => field.note.erase(unit, false),
         Key::Delete => field.note.erase(unit, true),
         Key::Left => field.note.move_by(unit, false, mods.shift),

@@ -1,5 +1,5 @@
 /** The editor in a page. The browser gives the cursor, the selection and what the keyboard composes; the core has the text, and what is seen is drawn again from it. */
-import { ALL, LETTER, LINE, Note, WORD } from "./note.js";
+import { ALL, ERASES, LETTER, LINE, Note, WORD, WROTE } from "./note.js";
 import { Cards } from "./cards.js";
 export { Cards };
 import { Options } from "./options.js";
@@ -731,13 +731,16 @@ export class Editor {
     }
     if (type === "historyUndo") this.#draw(note.undo());
     else if (type === "historyRedo") this.#draw(note.redo());
-    else if (type.startsWith("delete")) this.#draw(note.erase(/Line/.test(type) ? LINE : /Word/.test(type) ? WORD : LETTER, type.endsWith("Forward")));
+    else if (type.startsWith("delete")) this.#draw(type === "deleteContentBackward" && this.#options.pair(ERASES) || note.erase(/Line/.test(type) ? LINE : /Word/.test(type) ? WORD : LETTER, type.endsWith("Forward")));
     else if (type === "insertParagraph") {
       if (this.#isHeld || !this.#onEnter()) this.#draw(note.enter());
     }
     else {
       const text = type === "insertLineBreak" ? "\n" : event.data ?? event.dataTransfer?.getData("text/plain");
-      if (type.startsWith("insert") && text) this.#draw(note.insert(text));
+      const isTyped = type === "insertText" && [...text ?? ""].length === 1;
+      if (type.startsWith("insert") && text) this.#draw(isTyped && this.#options.pair(text) || note.insert(text));
+      const closed = isTyped && this.#options.pair(WROTE);
+      if (closed) this.#draw(closed);
     }
   }
 

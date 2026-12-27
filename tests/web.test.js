@@ -325,7 +325,50 @@ test("a link is completed with what a plugin answers", async () => {
   expect(await both()).toEqual(["a [[Three]] b", "a [[Three]] b"]);
   expect((await note()).at).toEqual([11, 11]);
   await browser.key("cmd+z");
-  expect((await note()).text).toBe("a [[tw o b");
+  expect((await note()).text).toBe("a [[tw o]] b");
+  expect(await browser.errors).toEqual([]);
+});
+
+test("a link closes itself, and its end is gone over and erased", async () => {
+  await startOptions("");
+  await browser.type("a [[");
+  expect(await note()).toEqual({ text: "a [[]]", at: [4, 4] });
+  await browser.key("backspace");
+  expect(await note()).toEqual({ text: "a ", at: [2, 2] });
+  await browser.type("[[b]] c");
+  expect(await both()).toEqual(["a [[b]] c", "a [[b]] c"]);
+  await browser.key("cmd+a");
+  await browser.type("`x` [[");
+  await browser.key("cmd+z");
+  expect((await note()).text).toBe("`x`");
+  await startOptions("```\n");
+  await browser.key("cmd+down");
+  await browser.type("[[a");
+  expect((await note()).text).toBe("```\n[[a");
+  expect(await asked()).toEqual([]);
+  expect(await browser.errors).toEqual([]);
+});
+
+test("a line of help is below the list, and an answer can only say something", async () => {
+  await startOptions("");
+  await browser.type("[[a");
+  await answer(1, { options: [{ title: "Ann", text: "People" }, { title: "Ana" }], help: "# for a part" });
+  expect(await options()).toEqual(["> Ann, People", "Ana"]);
+  const help = () => browser.value('document.querySelector(".rubric-options:popover-open > p")?.textContent ?? ""');
+  expect(await help()).toBe("# for a part");
+  await browser.key("up");
+  expect(await options()).toEqual(["Ann, People", "> Ana"]);
+  await browser.type("|b");
+  await answer(3, { title: "Text shown", text: "Ann" });
+  expect([await options(), await help()]).toEqual([["Text shown, Ann"], ""]);
+  await browser.key("enter");
+  expect([await options(), await note()]).toEqual([[], { text: "[[a|b]]", at: [7, 7] }]);
+  await browser.key("left");
+  await browser.key("left");
+  await browser.type("c");
+  await answer(4, { title: "Text shown" });
+  await browser.key("escape");
+  expect([await options(), (await note()).text]).toEqual([[], "[[a|bc]]"]);
   expect(await browser.errors).toEqual([]);
 });
 
@@ -348,7 +391,7 @@ test("a list that is not there leaves the keys to the note", async () => {
   await startOptions("");
   await browser.type("[[a");
   await browser.key("enter");
-  expect((await note()).text).toBe("[[a\n");
+  expect((await note()).text).toBe("[[a\n]]");
   await answer(1, [{ title: "late" }]);
   expect(await options()).toEqual([]);
   await browser.type("[[b");
@@ -358,7 +401,7 @@ test("a list that is not there leaves the keys to the note", async () => {
   await browser.type("c");
   expect(await asked()).toHaveLength(4);
   await browser.key("enter");
-  expect((await note()).text).toBe("[[a\n[[bc\n");
+  expect((await note()).text).toBe("[[a\n[[bc\n]]");
   // To go by a question does not start it.
   await browser.key("up");
   await browser.value(FRAME);
@@ -389,7 +432,7 @@ test("an answer that is late, wrong or never comes changes nothing", async () =>
   await browser.type("f");
   await answer((await asked()).length - 1, [{ title: "x]]y" }]);
   await browser.key("enter");
-  expect((await note()).text).toBe(`[[ab${"c".repeat(wrong.length)}def`);
+  expect((await note()).text).toBe(`[[ab${"c".repeat(wrong.length)}def]]`);
   expect(await browser.errors).toEqual([]);
 });
 
@@ -416,7 +459,7 @@ test("a list goes away when something is composed or another question starts", a
   await browser.type("bc");
   expect(await options()).toEqual([]);
   await browser.key("enter");
-  expect(await both()).toEqual(["[[abc\n", "[[abc\n"]);
+  expect(await both()).toEqual(["[[abc\n]]", "[[abc\n]]"]);
   await startOptions("");
   await browser.type("[[");
   await answer(0, [{ title: "a" }]);
@@ -425,7 +468,7 @@ test("a list goes away when something is composed or another question starts", a
   await browser.value('document.querySelector(".rubric-options > div").click()');
   await browser.cdp("Input.insertText", { text: "你" });
   await browser.value(FRAME);
-  expect(await both()).toEqual(["[[你", "[[你"]);
+  expect(await both()).toEqual(["[[你]]", "[[你]]"]);
   expect(await browser.errors).toEqual([]);
 });
 

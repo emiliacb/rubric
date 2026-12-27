@@ -534,13 +534,49 @@ fn a_link_is_completed_with_what_a_plugin_answers() {
     assert_eq!(person.note(), ("a [[Three]]".into(), 11, 11));
     assert!(!person.has_list());
     person.key("cmd+z");
-    assert_eq!(person.note().0, "a [[tw o");
+    assert_eq!(person.note().0, "a [[tw o]]");
     // The mouse chooses too, and the field keeps the keys.
     person.answer(5, Some(all));
     let (x, y) = person.window.runtime_mut().find("rubric-options/0").unwrap();
     person.press_at(x, y, 1);
     person.write(" b");
     assert_eq!(person.note().0, "a [[two]] b");
+}
+
+#[test]
+fn a_link_closes_itself_and_its_end_is_gone_over_and_erased() {
+    let mut person = person_with_links("");
+    person.write("a [[");
+    assert_eq!(person.note(), ("a [[]]".into(), 4, 4));
+    person.key("backspace");
+    assert_eq!(person.note(), ("a ".into(), 2, 2));
+    person.write("[[b]] c");
+    assert_eq!(person.note().0, "a [[b]] c");
+}
+
+#[test]
+fn a_list_waits_for_its_answer_and_an_answer_can_only_say_something() {
+    let mut person = person_with_links("");
+    person.write("[[a");
+    person.answer(1, Some(r##"{ "options": [{ "title": "Ann", "text": "People" }, { "title": "Ana" }], "help": "# for a part, | for the text that is shown" }"##));
+    person.picture("window-help.png");
+    // The list of before is seen until the next one comes, and Enter is for that one.
+    person.write("n");
+    assert!(person.has_list());
+    person.key("enter");
+    assert_eq!(person.note().0, "[[an]]");
+    person.answer(2, Some(r#"[{ "title": "Ann" }]"#));
+    assert_eq!((person.note().0, person.has_list()), ("[[Ann]]".into(), false));
+    person.key("left");
+    person.key("left");
+    person.write("|b");
+    person.answer(4, Some(r#"{ "title": "Text shown", "text": "Ann" }"#));
+    person.window.step_frames(2).unwrap();
+    assert!(person.window.runtime_mut().find("rubric-said").is_some());
+    person.picture("window-said.png");
+    person.key("enter");
+    assert_eq!(person.note(), ("[[Ann|b]]".into(), 9, 9));
+    assert!(person.window.runtime_mut().find("rubric-said").is_none());
 }
 
 #[test]
@@ -566,7 +602,7 @@ fn an_answer_that_is_late_wrong_or_never_comes_changes_nothing() {
     person.write("f");
     assert_eq!(person.window.state_mut().asked.len(), 16);
     person.key("enter");
-    assert_eq!(person.note().0, format!("[[ab{}def\n", "c".repeat(11)));
+    assert_eq!(person.note().0, format!("[[ab{}def\n]]", "c".repeat(11)));
     assert!(options::add_plugin(&mut person.window.state_mut().field, "{}").is_err());
     let why = options::add_plugin(&mut person.window.state_mut().field, r#"{ "name": "x", "address": "x" }"#);
     assert_eq!(why.unwrap_err(), "its address does not start with / or https://");
@@ -895,10 +931,10 @@ fn the_app_can_take_enter_and_what_was_sent_does_not_come_back() {
     person.window.step_frame().unwrap();
     assert_eq!(person.note().0, "@に");
     assert!(person.has_list());
-    // The list of another question is not for this one, also if its answer never comes.
+    // The list of another question is seen until this one is answered, and if that never comes the key is for the app.
     person.window.state_mut().answer = None;
     person.write("b");
-    assert!(!person.has_list());
+    person.window.step_frames(6 * 60).unwrap();
     person.key("enter");
     assert_eq!(person.window.state_mut().sent.last().unwrap(), "@にb");
 }

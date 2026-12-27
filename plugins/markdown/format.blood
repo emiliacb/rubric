@@ -46,6 +46,9 @@ pub fn insert(mut n: rubric.Note, added: std.bytes.Bytes) -> Option<rubric.Chang
     change
 }
 
+/// Whether the cursor is in a code, where no mark is one.
+pub fn is_code(n: rubric.Note) -> bool { styles_at(n) & (CODE | FENCE) != 0 }
+
 /// The styles that all that is selected has, and the ones that wait.
 pub fn styles_at(n: rubric.Note) -> u32 {
     let rows = touched(n)

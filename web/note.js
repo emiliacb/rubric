@@ -41,6 +41,9 @@ function placeIn({ text, size }, byte) {
   return at;
 }
 
+/** The keys of `pair` that are not a letter, as `core/pairs.blood` has them. */
+export const [WROTE, ERASES, LEAVES] = [0, 8, 13];
+
 /** The line breaks as the core writes them, in one byte. */
 const BREAKS = { 0x0a: "\n", 0x0d: "\r", 0xff: "\r\n" };
 
@@ -305,6 +308,10 @@ export class Note {
       this.#openAgain(error);
       return [];
     }
+  }
+  /** Does what a key does beside what a plugin starts and ends, or nothing if it is as any other key. The key is `WROTE`, `ERASES`, `LEAVES` or a letter. */
+  pair(manifest, key) {
+    return this.#act((core, id, out) => this.#with(manifest, (at, size) => core.rubric_pair(id, typeof key === "string" ? key.codePointAt(0) : key, at, size, out, 5)));
   }
   choose(manifest, text) {
     return this.#act((core, id, out) => this.#with(manifest, (from, length) => this.#with(text, (at, size) => core.rubric_choose(id, from, length, at, size, out, 5))));

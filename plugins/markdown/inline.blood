@@ -95,9 +95,17 @@ priv fn note_link(line: [u8], at: u64, to: u64, mut out: Vec<rubric.Range>, mut 
     if end + 1 >= to || line[end + 1] != ']' || end == at + 2 { return at }
     if std.bytes.find_byte(line, at + 2, end, '[') < end { return at }
     let bar = std.bytes.find_byte(line, at + 2, end, '|')
-    let inside = if bar > at + 2 && bar + 1 < end { bar + 1 } else { at + 2 }
-    push_pair(at, inside, end, end + 2, LINK, mut out)
-    links.push(rubric.Link { from: at, to: end + 2, target_from: at + 2, target_to: if inside == at + 2 { end } else if line[bar - 1] == '\\' { bar - 1 } else { bar } })
+    let has_bar = bar > at + 2 && bar < end
+    let name = if !has_bar { end } else if line[bar - 1] == '\\' { bar - 1 } else { bar }
+    let has_words = has_bar && bar + 1 < end
+    if has_words {
+        push_pair(name, bar + 1, end, end + 2, LINK, mut out)
+        // The name hides with the marks, but is not one of them.
+        for i in out.len() - 2..out.len() { out[i].near_from = at }
+        out.push(rubric.Range { from: at, to: at + 2, style: MARK, hides: true, near_from: at, near_to: end + 2 })
+        out.push(rubric.Range { from: at + 2, to: name, style: LINK, hides: true, near_from: at, near_to: end + 2 })
+    } else { push_pair(at, at + 2, name, end + 2, LINK, mut out) }
+    links.push(rubric.Link { from: at, to: end + 2, target_from: at + 2, target_to: name })
     end + 2
 }
 

@@ -152,11 +152,17 @@ priv fn write_into(mut out: [u8], text: [u8]) -> u32 {
     text.len().to_u32()
 }
 
-/// Fills `out` with the path that the plugin of a manifest is asked where the cursor is, and answers its bytes. If they do not fit it writes none, and 0 is no question.
+/// Does what a key does beside what a manifest starts and ends, as `Note.pair` says. It is `REFUSED` if the key is as any other one, and in a code.
+@export("rubric_pair")
+pub fn pair(note: u64, key: u32, manifest: [u8], mut out: [u32]) -> u32 {
+    act(note, mut out) { mut n => if markdown.is_code(n) { .None } else { n.pair(key, manifest) } }
+}
+
+/// Fills `out` with the path that the plugin of a manifest is asked where the cursor is, and answers its bytes. If they do not fit it writes none, and 0 is no question, as in a code.
 @export("rubric_question")
 pub fn question(note: u64, manifest: [u8], mut out: [u8]) -> u32 {
     let .Some(n) = std.hot.try_box_take<rubric.Note>(note) else { return 0 }
-    let path = n.question(manifest)
+    let path: Option<std.bytes.Bytes> = if markdown.is_code(n) { .None } else { n.question(manifest) }
     let _ = std.hot.try_box_put<rubric.Note>(note, move n)
     let .Some(asked) = path else { return 0 }
     write_into(mut out, asked.view_of())

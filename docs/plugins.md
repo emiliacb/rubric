@@ -32,7 +32,10 @@ After `[[any wo` Rubric asks `GET /notes/find?q=any%20wo`. The answer is a list:
 [{ "title": "Any words", "text": "said beside it", "insert": "any-words" }]
 ```
 
-- `insert` goes between `starts` and `ends`. Without it the title does. `text` can be left out.
+- `insert` goes between `starts` and `ends`. Without it the title does. `text` is seen in small letters below the title, and can be left out.
+- `{ "options": [...], "help": "# for a part" }` is a list with a line of help below it.
+- `{ "title": "Text shown", "text": "Any words" }` is for where there is nothing to choose: it is only seen, and Enter leaves the link.
+- With `ends`, what is started closes itself: after `[[` there is `[[]]`, with the cursor inside. To write the end goes over it, and Backspace between the two erases both. In a code nothing is closed or asked.
 - Without `ends`, as for `@`, the words end at a blank, and `starts` has to be the first of its word.
 - At most 100 options are seen. If one is wrong, as with a line break, none is.
 - It is asked at each key, up to 200 bytes of words. An answer to an older question is not used.
