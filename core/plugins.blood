@@ -50,7 +50,7 @@ priv fn completes_of(manifest: [u8]) -> Vec<Complete> fails { Wrong } {
     let fields = fields_of(manifest)?
     if fields.len() < 2 || fields.len() % 3 != 2 || fields[0].is_empty() { fail Wrong { why: "it needs a name and an address" } }
     let address = fields[1].view_of()
-    // A browser reads "/\\x" as "//x", which is another host.
+    // Without it a slash and a backslash, or a tab, would name another host in a browser.
     if !is_path(address) && !std.bytes.starts_with(address, "http://") && !std.bytes.starts_with(address, "https://") { fail Wrong { why: "its address does not start with / or https://" } }
     let out: Vec<Complete> = []
     let i: u64 = 2

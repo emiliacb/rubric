@@ -34,6 +34,10 @@ function drawPicture({ src, width, height }, words, onFail) {
   return picture;
 }
 
+function picturesOf(data) {
+  return [...data.files].filter(({ type }) => type.startsWith("image/"));
+}
+
 /** The text of a line where a place is, and the place in it. It is never one that is hidden, where a cursor cannot be. */
 function textAt(line, at) {
   const texts = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
@@ -67,12 +71,12 @@ function pastHidden(line, at) {
 }
 
 /**
- * @param {{ core: string | URL | WebAssembly.Module, text?: string, marks?: boolean, onChange?: () => void, onEnter?: () => boolean, hint?: string, onLink?: (text: string) => void, picture?: (address: string) => { src: string, width?: number, height?: number } | string | null, request?: (method: string, path: string, body: unknown) => Promise<unknown> }} options
- * `core` is rubric.wasm or its address, and with `marks` they are always seen. `onEnter` answers whether the program took the key, as to send, and `hint` is seen while there is no text. `onLink` gets the address of a link that is pressed, or the words between "[[" and "]]". `picture` says what is loaded for the address of a picture; without it none is. `request` asks a plugin and answers the JSON that it gives.
+ * @param {{ core: string | URL | WebAssembly.Module, text?: string, marks?: boolean, onChange?: () => void, onEnter?: () => boolean, hint?: string, onLink?: (text: string) => void, picture?: (address: string) => { src: string, width?: number, height?: number } | string | null, onPictures?: (pictures: File[]) => string | null | Promise<string | null>, request?: (method: string, path: string, body: unknown) => Promise<unknown> }} options
+ * `core` is rubric.wasm or its address, and with `marks` they are always seen. `onEnter` answers whether the program took the key, as to send, and `hint` is seen while there is no text. `onLink` gets the address of a link that is pressed, or the words between "[[" and "]]". `picture` says what is loaded for the address of a picture; without it none is. `onPictures` gets the pictures that are pasted or dropped, and answers what is written for them, at once or later. `request` asks a plugin and answers the JSON that it gives.
  */
-export async function createEditor(root, { core, text = "", marks = false, onChange = () => {}, onEnter = () => false, hint = "", onLink = null, picture = () => null, request = async () => [] }) {
+export async function createEditor(root, { core, text = "", marks = false, onChange = () => {}, onEnter = () => false, hint = "", onLink = null, picture = () => null, onPictures = null, request = async () => [] }) {
   const module = core instanceof WebAssembly.Module ? core : await WebAssembly.compileStreaming(fetch(core));
-  return new Editor(root, new Note(module, text), { marks, onChange, onEnter, hint, onLink, picture, request });
+  return new Editor(root, new Note(module, text), { marks, onChange, onEnter, hint, onLink, picture, onPictures, request });
 }
 
 export class Editor {
@@ -83,6 +87,7 @@ export class Editor {
   #isHeld = false;
   #onLink;
   #pictureOf;
+  #onPictures;
   /** The addresses of the pictures that did not arrive. They are seen as links. */
   #failed = new Set();
   /** The link that the mouse is pressing. */
@@ -108,13 +113,14 @@ export class Editor {
   #stop = new AbortController();
   #options;
 
-  constructor(root, note, { marks, onChange, onEnter, hint, onLink, picture, request }) {
+  constructor(root, note, { marks, onChange, onEnter, hint, onLink, picture, onPictures, request }) {
     this.#root = root;
     this.#marks = marks;
     this.#onChange = onChange;
     this.#onEnter = onEnter;
     this.#onLink = onLink;
     this.#pictureOf = picture;
+    this.#onPictures = onPictures;
     this.note = note;
     this.#options = new Options(root, note, {
       request,
@@ -187,7 +193,15 @@ export class Editor {
       this.#dragging = this.#pressing = false;
       this.#dress();
     });
+    on(root, "dragover", (event) => {
+      if (event.dataTransfer.types.includes("Files")) event.preventDefault(); // without it the browser opens the file
+    });
     on(root, "drop", (event) => this.#drop(event));
+    on(root, "paste", (event) => {
+      // Office copies a text with a picture of it.
+      if (event.clipboardData.getData("text/plain") || !this.#give(event.clipboardData)) return;
+      event.preventDefault();
+    });
     on(root, "compositionstart", () => {
       this.#recover();
       this.#take();
@@ -484,6 +498,14 @@ export class Editor {
   }
 
   #draw(change) {
+    this.#redraw(change);
+    this.#show();
+    if (!change?.added) return;
+    this.#onChange();
+    this.#options.look(true);
+  }
+
+  #redraw(change) {
     if (change?.added) {
       const { first, removed, added } = change;
       const old = this.#lines.slice(first, first + removed);
@@ -500,10 +522,6 @@ export class Editor {
       if (part.childElementCount > PART * 2) part.replaceWith(this.#parts([...part.children]));
       this.#lines = [...this.#lines.slice(0, first), ...lines, ...this.#lines.slice(first + removed)];
     }
-    this.#show();
-    if (!change?.added) return;
-    this.#onChange();
-    this.#options.look(true);
   }
 
   /** What was in the page before something was composed, but the lines that the browser changed have to be drawn again. */
@@ -604,7 +622,14 @@ export class Editor {
     const { offsetNode, offset } = document.caretPositionFromPoint(event.clientX, event.clientY) ?? {};
     let at = this.#byteOf(offsetNode, offset);
     const text = this.#dragging ? note.selected : event.dataTransfer.getData("text/plain");
-    if (at === null || !text) return;
+    if (at === null) return;
+    if (!this.#dragging && picturesOf(event.dataTransfer).length) {
+      note.select(at, at);
+      this.#show();
+      this.#give(event.dataTransfer);
+      return;
+    }
+    if (!text) return;
     if (this.#dragging) {
       const [from, to] = [note.anchor, note.head].sort((a, b) => a - b);
       if (at >= from && at <= to) return;
@@ -614,6 +639,36 @@ export class Editor {
     note.select(at, at);
     this.#draw(note.insert(text));
     this.#root.focus();
+  }
+
+  /** Gives the pictures to the program, and answers whether there was one. What it answers is written where the cursor was, wherever that is by then. */
+  #give(data) {
+    const pictures = picturesOf(data);
+    if (!this.#onPictures || !pictures.length) return false;
+    this.#recover();
+    this.#take();
+    if (this.note.anchor !== this.note.head) this.#draw(this.note.insert(""));
+    this.#write(this.note.wait(), pictures);
+    return true;
+  }
+
+  async #write(place, pictures) {
+    let text = null;
+    try {
+      text = await this.#onPictures(pictures);
+    } catch (error) {
+      console.warn(`A picture was not kept: ${error?.message}`);
+    }
+    while (this.#composing) await new Promise((done) => setTimeout(done, 50));
+    if (this.#stop.signal.aborted) return;
+    const change = this.note.settle(place, text ?? "");
+    if (!change?.added) return;
+    this.#redraw(change);
+    // The keys can be in another part of the page by now.
+    if (document.activeElement === this.#root) this.#show();
+    else this.#dress();
+    this.#onChange();
+    this.#options.look(false);
   }
 
   #copy(event) {

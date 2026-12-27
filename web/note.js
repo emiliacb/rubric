@@ -283,6 +283,22 @@ export class Note {
   choose(manifest, text) {
     return this.#act((core, id, out) => this.#with(manifest, (from, length) => this.#with(text, (at, size) => core.rubric_choose(id, from, length, at, size, out, 5))));
   }
+  /** Keeps the place of the cursor for what `settle` writes later. It is lost if the note is opened again. */
+  wait() {
+    let number = LOST;
+    try {
+      number = this.#core.rubric_wait(this.#id);
+      if (number === LOST) throw new Error("the core lost the note");
+    } catch (error) {
+      this.#openAgain(error);
+    }
+    return { core: this.#core, number };
+  }
+  /** Writes in a place that waited, and the cursor stays in its words. */
+  settle({ core: its, number }, text) {
+    if (its !== this.#core) return null;
+    return this.#act((core, id, out) => this.#with(text.toWellFormed(), (at, size) => core.rubric_settle(id, number, at, size, out, 5)));
+  }
   select(anchor, head) {
     return this.#act((core, id, out) => core.rubric_select(id, anchor, head, out, 5));
   }

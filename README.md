@@ -28,8 +28,8 @@ What Markdown does not do: emphasis over several lines, a heading underlined wit
 
 | File | Size | With gzip |
 |---|---:|---:|
-| `rubric.js` | 21.6 KB | 8.3 KB |
-| `rubric.wasm` | 145.9 KB | 52.3 KB |
+| `rubric.js` | 22.9 KB | 8.7 KB |
+| `rubric.wasm` | 149.9 KB | 53.7 KB |
 | `rubric.css` | 6.4 KB | 2.1 KB |
 
 A window needs the crate in `window/`. It builds the core by itself, with the `blood` that is in the `PATH`.
@@ -38,7 +38,7 @@ In a page:
 
 ```js
 import { createEditor } from "./rubric.js";
-const editor = await createEditor(element, { core: "/rubric.wasm", text, onChange, onLink, picture, request });
+const editor = await createEditor(element, { core: "/rubric.wasm", text, onChange, onLink, picture, onPictures, request });
 editor.note.text; // the text now
 editor.marks = true; // the marks are always seen, as in a source; false hides them again
 editor.replace(from, to, "[[a note]]"); // two bytes, and the text that goes there
@@ -48,6 +48,8 @@ editor.close();
 A press on a link calls `onLink` with its address as it is written, or with the page of a `[[page]]`. It opens nothing alone. If the cursor is in the link, or its marks are always seen, a press puts the cursor there, and cmd+click calls `onLink`; alt+click always puts the cursor in it. The arrows do too. To select with the mouse, start beside the link or hold alt.
 
 `picture(address)` says what is loaded for `![words](address)`: `{ src, width, height }`, only `src`, or `null` for nothing. Without it no note loads anything, and a picture is seen as a link, as one that does not arrive. With its size nothing moves when it arrives; without it, it gets a place of 16 by 9. It is seen below its words while the cursor is in them, and is at most `--rubric-picture-height` high.
+
+`onPictures(files)` gets the pictures that are pasted or dropped, and answers the text that is written for them, as `![](photo.png)`, or a promise of it, or `null`. It is written where the cursor was, wherever that is by then. Rubric keeps and sends no picture.
 
 `editor.addPlugin(manifest)` adds a plugin at any time, or throws why it cannot:
 

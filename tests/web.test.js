@@ -511,6 +511,84 @@ test("a hint is seen while there is no text", async () => {
   expect(await both()).toEqual(["", ""]);
 });
 
+/** A note where each picture that is given waits in `given` until the test says what is written for it. */
+const startGiven = (text) => browser.value(`(window.given = [], window.changes = 0, start(${JSON.stringify(text)}, { onChange: () => changes++, onPictures: (pictures) => new Promise((write, fail) => given.push({ names: pictures.map(({ name }) => name), write, fail })) }))`);
+const paste = (files, text = "") => browser.value(`(() => {
+  const clipboardData = new DataTransfer();
+  for (const [name, type] of ${JSON.stringify(files)}) clipboardData.items.add(new File(["x"], name, { type }));
+  if (${JSON.stringify(text)}) clipboardData.setData("text/plain", ${JSON.stringify(text)});
+  return document.querySelector("#note").dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+})()`);
+const given = () => browser.value("given.map(({ names }) => names.join(' '))");
+const say = (i, text) => browser.value(`(given[${i}].write(${JSON.stringify(text)}), new Promise((done) => setTimeout(done, 80)))`);
+
+test("a picture that is pasted is written where it was, whatever is written before the program answers", async () => {
+  await startGiven("one two");
+  await browser.key("right");
+  await browser.key("shift+right");
+  expect(await paste([["a.png", "image/png"], ["b.txt", "text/plain"], ["c.svg", "image/svg+xml"]])).toBe(false);
+  expect(await given()).toEqual(["a.png c.svg"]);
+  expect((await note()).text).toBe("oe two");
+  await browser.type("X");
+  await paste([["d.png", "image/png"]]);
+  await browser.type("Y");
+  await say(1, "![d]()");
+  expect(await both()).toEqual(["oX![d]()Ye two", "oX![d]()Ye two"]);
+  await browser.type("Z");
+  await say(0, "![a]()");
+  expect(await both()).toEqual(["o![a]()X![d]()YZe two", "o![a]()X![d]()YZe two"]);
+  expect((await note()).at).toEqual([16, 16]);
+  await browser.key("cmd+z");
+  expect((await note()).text).toBe("oX![d]()YZe two");
+  expect(await browser.errors).toEqual([]);
+});
+
+test("what is not kept writes nothing, nor what comes after the message was sent", async () => {
+  await startGiven("ab");
+  for (let i = 0; i < 4; i++) await paste([["a.png", "image/png"]]);
+  await browser.value("given[0].fail(new Error('no room'))");
+  await say(1, null);
+  expect((await note()).text).toBe("ab");
+  // What is composed is not touched until it ends.
+  await browser.cdp("Input.imeSetComposition", { text: "ni", selectionStart: 2, selectionEnd: 2 });
+  await say(2, "P");
+  expect(await browser.value('document.querySelector("#note").textContent')).toBe("niab");
+  await browser.cdp("Input.insertText", { text: "你" });
+  await browser.value("new Promise((done) => setTimeout(done, 80))");
+  expect(await both()).toEqual(["P你ab", "P你ab"]);
+  // The keys stay in another field.
+  await browser.value('(window.other = document.body.appendChild(document.createElement("input"))).focus()');
+  await browser.value('editor.open("new")');
+  await say(3, "late");
+  expect((await note()).text).toBe("new");
+  await paste([["a.png", "image/png"]]);
+  await say(4, "Q");
+  expect((await note()).text).toBe("Qnew");
+  expect(await browser.value("document.activeElement === other && (other.remove(), true)")).toBe(true);
+  // A text that comes with a picture of it is the text.
+  expect(await paste([["a.png", "image/png"]], "words")).toBe(true);
+  expect(await given()).toHaveLength(5);
+  await browser.value('start("ab")');
+  expect(await paste([["a.png", "image/png"]])).toBe(true);
+  browser.errors.length = 0;
+});
+
+test("a file that is dropped is written where it falls, and never opens", async () => {
+  await startGiven("one two");
+  const drop = async (path) => {
+    const [x, y] = await browser.value('(() => { const place = document.createRange(); place.setStart(document.querySelector("#note > div > div").firstChild, 3); const { x, y } = place.getBoundingClientRect(); return [x, y + 5]; })()');
+    const data = { items: [], files: [path], dragOperationsMask: 1 };
+    for (const type of ["dragEnter", "dragOver", "drop"]) await browser.cdp("Input.dispatchDragEvent", { type, x, y, data });
+  };
+  await drop(join(import.meta.dir, "previews/dot.png"));
+  expect(await given()).toEqual(["dot.png"]);
+  await say(0, "![]()");
+  expect(await both()).toEqual(["one![]() two", "one![]() two"]);
+  await drop(import.meta.path);
+  expect(await given()).toHaveLength(1);
+  expect((await note()).text).toBe("one![]() two");
+});
+
 test("the files that are built are enough", async () => {
   const seen = await browser.value(`(async () => {
     const { createEditor } = await import("/dist/rubric.js");

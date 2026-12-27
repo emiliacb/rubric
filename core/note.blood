@@ -15,6 +15,9 @@ pub struct Note {
     /// What the last edit was, if the next one of its kind is undone with it.
     priv kind: Kind
     priv lines: Vec<Line>
+    priv waiting: Vec<Waiting>
+    /// How many places waited.
+    priv asked: u32
     /// The first line of the last change.
     priv changed: Place
 }
@@ -78,7 +81,7 @@ priv fn with_breaks_of(n: Note, at: u64, added: std.bytes.Bytes) -> std.bytes.By
 
 pub fn Note.new(move text: std.bytes.Bytes, finder: Finder) -> Note {
     let added = text.len()
-    let n = Note { text: move text, anchor: 0, head: 0, past: [], future: [], kind: .Other, lines: [Line { size: 0, state: 0 }], changed: Place { line: 0, start: 0 } }
+    let n = Note { text: move text, anchor: 0, head: 0, past: [], future: [], kind: .Other, lines: [Line { size: 0, state: 0 }], waiting: [], asked: 0, changed: Place { line: 0, start: 0 } }
     n.follow(Change { at: 0, removed: 0, added }, finder)
     n
 }
@@ -134,6 +137,7 @@ pub fn Note.replace(mut n: Note, from: u64, to: u64, added: std.bytes.Bytes, kin
     }
     n.future.clear()
     put(mut n.text, from, change.removed, written.view_of())
+    move_waiting(mut n, change)
     n.anchor = from + change.added
     n.head = n.anchor
     n.kind = kind
@@ -212,6 +216,7 @@ pub fn Note.undo(mut n: Note) -> Change {
     let .Some(edit) = n.past.try_pop() else { return Change { at: 0, removed: 0, added: 0 } }
     let change = Change { at: edit.at, removed: edit.added.len(), added: edit.removed.len() }
     put(mut n.text, edit.at, change.removed, edit.removed.view_of())
+    move_waiting(mut n, change)
     n.anchor = edit.anchor
     n.head = edit.head
     n.kind = .Other
@@ -223,6 +228,7 @@ pub fn Note.redo(mut n: Note) -> Change {
     let .Some(edit) = n.future.try_pop() else { return Change { at: 0, removed: 0, added: 0 } }
     let change = Change { at: edit.at, removed: edit.removed.len(), added: edit.added.len() }
     put(mut n.text, edit.at, change.removed, edit.added.view_of())
+    move_waiting(mut n, change)
     n.anchor = edit.at + change.added
     n.head = n.anchor
     n.kind = .Other
