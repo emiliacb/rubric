@@ -203,8 +203,37 @@ test "a place in the middle of a character or outside is refused and changes not
 }
 
 test "lines end with one byte, and what is not UTF-8 is refused" {
-    assert now(note("a\r\nb\rc\r")) == "0 0 a\nb\nc\n"
+    let text = note("a\r\nb\rc\n\rd").text
+    assert text.len() == 8 && text.byte(1) == CRLF && text.byte(3) == '\r' && text.byte(5) == '\n' && text.byte(6) == '\r'
     assert clean([0xff]) is .None
+}
+
+test "a new line ends as the ones beside it, and the others do not change" {
+    for (at, wanted) in [(0u64, [CRLF, CRLF, '\r', '\n']), (3, [CRLF, '\r', '\r', '\n']), (5, [CRLF, '\r', '\n', '\n']), (7, [CRLF, '\r', '\n', '\n'])] {
+        let n = note("a\r\nb\rc\nd")
+        let before = copy_of(n.text.view_of())
+        assert n.select(at, at)
+        let .Some(change) = n.insert(bytes("x\r\ny")) else { return }
+        n.follow(change, blocks())
+        assert n.lines.len() == 5
+        let ends: Vec<u8> = []
+        for i in 0..n.text.len() { if is_break(n.text.byte(i)) { ends.push(n.text.byte(i)) } }
+        assert ends == wanted
+        n.follow(n.undo(), blocks())
+        assert n.text.view_of() == before.view_of()
+    }
+}
+
+test "a line break of any kind is one letter" {
+    let n = note("e\r\n\u{301}a\r\n")
+    for wanted in [1u64, 2, 4, 5, 6, 6] {
+        n.move_by(.Letter, true, false)
+        assert n.head == wanted
+    }
+    for wanted in [5u64, 4, 2, 1, 0] {
+        n.move_by(.Letter, false, false)
+        assert n.head == wanted
+    }
 }
 
 test "undo keeps the last thousand edits" {

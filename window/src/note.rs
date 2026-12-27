@@ -36,6 +36,8 @@ pub struct Line {
     /// It stays the same while the line is there, whatever comes above it.
     pub id: u64,
     pub text: String,
+    /// Its line break, or nothing in the last one.
+    pub end: &'static str,
 }
 
 /// How a line looks. A style has a bit for each of the names of `styles`.
@@ -71,13 +73,29 @@ impl Note {
     pub fn new(text: &str) -> Self {
         let mut note = Self { core: open(text), next_id: 0, lines: Vec::new(), anchor: 0, head: 0, changes: 0 };
         let size = unsafe { rubric_size(note.core) };
-        let text = read(note.core, 0, usize::try_from(size).expect("the core lost the note")).expect("the core lost the note");
-        note.lines = note.lines_of(&text);
+        let bytes = read(note.core, 0, usize::try_from(size).expect("the core lost the note")).expect("the core lost the note");
+        note.lines = note.lines_of(&bytes);
         note
     }
 
+    /// The text with its line breaks as they were.
     pub fn text(&self) -> String {
-        self.lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>().join("\n")
+        let mut text = String::new();
+        for (index, line) in self.lines.iter().enumerate() {
+            text += &line.text;
+            // An edit can leave together two that would be read as one.
+            let is_half = line.end == "\r" && self.lines[index + 1].text.is_empty() && self.lines[index + 1].end == "\n";
+            text += if is_half { "\n" } else { line.end };
+        }
+        text
+    }
+
+    /// What is selected, with "\n" between its lines.
+    pub fn selected_text(&self) -> String {
+        let selected = self.selected();
+        let ((first, from), (last, to)) = (self.place_of(selected.start), self.place_of(selected.end));
+        let lines = self.lines[first..=last].iter().enumerate();
+        lines.map(|(index, line)| &line.text[if index == 0 { from } else { 0 }..if first + index == last { to } else { line.text.len() }]).collect::<Vec<_>>().join("\n")
     }
 
     pub fn selected(&self) -> Range<usize> {
@@ -130,7 +148,7 @@ impl Note {
         let mut out = [0_u32; 4];
         let code = unsafe { rubric_link(self.core, byte as u32, out.as_mut_ptr(), out.len()) };
         let [from, to, target_from, target_to] = out.map(|place| place as usize);
-        if code == DONE { Some(Link { range: from..to, target: read(self.core, target_from, target_to - target_from)? }) } else { None }
+        if code == DONE { Some(Link { range: from..to, target: String::from_utf8(read(self.core, target_from, target_to - target_from)?).ok()? }) } else { None }
     }
 
     pub fn insert(&mut self, text: &str) {
@@ -186,20 +204,33 @@ impl Note {
         if removed == 0 && added == 0 {
             return true;
         }
-        let Some(text) = read(self.core, at, added) else { return false };
+        let Some(bytes) = read(self.core, at, added) else { return false };
         let (first, from) = self.place_of(at);
         let (last, to) = self.place_of(at + removed);
-        let text = format!("{}{text}{}", &self.lines[first].text[..from], &self.lines[last].text[to..]);
-        let mut lines = self.lines_of(&text);
+        let mut lines = self.lines_of(&bytes);
         lines[0].id = self.lines[first].id;
+        lines[0].text.insert_str(0, &self.lines[first].text[..from]);
+        let end = lines.last_mut().expect("a text has a line");
+        end.text += &self.lines[last].text[to..];
+        end.end = self.lines[last].end;
         self.lines.splice(first..=last, lines);
         self.changes += 1;
         true
     }
 
-    fn lines_of(&mut self, text: &str) -> Vec<Line> {
+    fn lines_of(&mut self, bytes: &[u8]) -> Vec<Line> {
         let first = self.next_id;
-        let lines: Vec<Line> = text.split('\n').zip(first..).map(|(text, id)| Line { id, text: text.into() }).collect();
+        let lines = bytes.split_inclusive(|byte| end_of(*byte).is_some());
+        let mut lines: Vec<Line> = lines
+            .zip(first..)
+            .map(|(line, id)| {
+                let end = line.last().and_then(|byte| end_of(*byte));
+                Line { id, text: String::from_utf8_lossy(&line[..line.len() - usize::from(end.is_some())]).into(), end: end.unwrap_or("") }
+            })
+            .collect();
+        if lines.last().is_none_or(|line| !line.end.is_empty()) {
+            lines.push(Line { id: first + lines.len() as u64, text: String::new(), end: "" });
+        }
         self.next_id += lines.len() as u64;
         lines
     }
@@ -224,10 +255,20 @@ fn open(text: &str) -> u64 {
     core
 }
 
-fn read(core: u64, from: usize, size: usize) -> Option<String> {
+/// The line break that the core writes in one byte.
+fn end_of(byte: u8) -> Option<&'static str> {
+    match byte {
+        b'\n' => Some("\n"),
+        b'\r' => Some("\r"),
+        0xff => Some("\r\n"),
+        _ => None,
+    }
+}
+
+fn read(core: u64, from: usize, size: usize) -> Option<Vec<u8>> {
     let mut bytes = vec![0; size];
     let code = unsafe { rubric_read(core, from as u32, bytes.as_mut_ptr(), size) };
-    if code == DONE { String::from_utf8(bytes).ok() } else { None }
+    (code == DONE).then_some(bytes)
 }
 
 #[cfg(test)]
@@ -239,14 +280,14 @@ mod tests {
         let mut note = Note::new("one\r\ntwo");
         note.select(5, 6);
         note.act(|core, out| unsafe { rubric_insert(core, std::ptr::null(), 5, out, 5) });
-        assert_eq!((note.text().as_str(), note.anchor, note.head), ("one\ntwo", 5, 6));
+        assert_eq!((note.text().as_str(), note.anchor, note.head), ("one\r\ntwo", 5, 6));
         note.insert("ñ");
-        assert_eq!((note.text().as_str(), note.anchor, note.head), ("one\ntño", 7, 7));
-        assert_eq!(read(note.core, 0, 8).as_deref(), Some("one\ntño"));
+        assert_eq!((note.text().as_str(), note.anchor, note.head), ("one\r\ntño", 7, 7));
+        assert_eq!(read(note.core, 4, 4).as_deref(), Some("tño".as_bytes()));
         unsafe { rubric_close(note.core) };
         note.insert("x");
-        assert_eq!(note.text(), "one\ntño");
+        assert_eq!(note.text(), "one\r\ntño");
         note.insert("y");
-        assert_eq!(note.text(), "one\ntñyo");
+        assert_eq!(note.text(), "one\r\ntñyo");
     }
 }

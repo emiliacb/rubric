@@ -135,7 +135,7 @@ impl Field {
     }
 
     fn text_selected(&self) -> String {
-        self.note.text()[self.note.selected()].to_string()
+        self.note.selected_text()
     }
 
     /// The byte of the note where a letter that is seen is.
@@ -354,8 +354,8 @@ fn select_to<S: HasField>(field: &Field, drag: &Drag, tx: &mut Tx) {
             // The first press can show marks, which move the word that this one is for.
             field.note.select(field.pressed, field.pressed);
             let unit = if clicks == 2 { Unit::Word } else { Unit::Line };
-            let text = field.note.text();
-            let (before, after) = text.split_at(field.pressed);
+            let (line, at) = field.note.place_of(field.pressed);
+            let (before, after) = field.note.lines[line].text.split_at(at);
             let is_word = |letter: char| letter.is_alphanumeric() || letter == '_';
             let is_at_end = before.ends_with(is_word) && !after.starts_with(is_word);
             field.note.move_by(unit, !is_at_end, false);

@@ -28,14 +28,15 @@ function placeIn({ text, size }, byte) {
   return at;
 }
 
-const lineOf = (text) => ({ text, size: sizeOf(text) });
+/** The line breaks as the core writes them, in one byte. */
+const BREAKS = { 0x0a: "\n", 0x0d: "\r", 0xff: "\r\n" };
 
 export class Note {
   #module;
   #core;
   #id;
   #out;
-  /** @type {{ text: string, size: number }[]} The size is in bytes and has no line break. */
+  /** @type {{ text: string, size: number, end: string }[]} The size is in bytes and has no line break. `end` is the line break, or nothing in the last line. */
   lines = [];
   anchor = 0;
   head = 0;
@@ -47,13 +48,18 @@ export class Note {
     this.#module = module;
     this.#open(text);
     const size = Number(this.#core.rubric_size(this.#id));
-    this.lines = this.#read(0, size).split("\n").map(lineOf);
+    this.lines = this.#readLines(0, size);
     const names = this.#core.rubric_styles(0, 0);
     this.styles = decoder.decode(this.#fill(names, (at) => this.#core.rubric_styles(at, names))).split(" ");
   }
 
+  /** The text with its line breaks as they were. */
   get text() {
-    return this.lines.map((line) => line.text).join("\n");
+    return this.lines.map(({ text, end }, i) => {
+      // An edit can leave together two that would be read as one.
+      const isHalf = end === "\r" && this.lines[i + 1].text === "" && this.lines[i + 1].end === "\n";
+      return text + (isHalf ? "\n" : end);
+    }).join("");
   }
 
   get selected() {
@@ -91,10 +97,23 @@ export class Note {
   }
 
   #read(from, size) {
-    if (!size) return "";
-    return decoder.decode(this.#fill(size, (at) => {
+    if (!size) return new Uint8Array();
+    return this.#fill(size, (at) => {
       if (this.#core.rubric_read(this.#id, from, at, size) !== DONE) throw new Error("the core lost the note");
-    }));
+    });
+  }
+
+  #readLines(from, size) {
+    const bytes = this.#read(from, size);
+    const lines = [];
+    let start = 0;
+    for (let at = 0; at <= size; at++) {
+      const end = at === size ? "" : BREAKS[bytes[at]];
+      if (end === undefined) continue;
+      lines.push({ text: decoder.decode(bytes.subarray(start, at)), size: at - start, end });
+      start = at + 1;
+    }
+    return lines;
   }
 
   /**
@@ -141,7 +160,7 @@ export class Note {
       const places = this.#fill(16, (at) => { code = this.#core.rubric_link(this.#id, byte, at, 4); });
       if (code !== DONE) return null;
       const [from, to, start, end] = new Uint32Array(places.buffer);
-      return { from, to, text: this.#read(start, end - start) };
+      return { from, to, text: decoder.decode(this.#read(start, end - start)) };
     } catch (error) {
       this.#openAgain(error);
       return null;
@@ -174,8 +193,14 @@ export class Note {
   #copy(at, removed, added) {
     const from = this.placeOf(at);
     const to = this.placeOf(at + removed);
-    const text = this.lines[from.line].text.slice(0, from.at) + this.#read(at, added) + this.lines[to.line].text.slice(to.at);
-    const lines = text.split("\n").map(lineOf);
+    const lines = this.#readLines(at, added);
+    const first = lines[0];
+    first.text = this.lines[from.line].text.slice(0, from.at) + first.text;
+    first.size = sizeOf(first.text);
+    const last = lines.at(-1);
+    last.text += this.lines[to.line].text.slice(to.at);
+    last.size = sizeOf(last.text);
+    last.end = this.lines[to.line].end;
     const count = to.line - from.line + 1;
     if (count === lines.length) for (const [i, line] of lines.entries()) this.lines[from.line + i] = line;
     else this.lines = [...this.lines.slice(0, from.line), ...lines, ...this.lines.slice(to.line + 1)];

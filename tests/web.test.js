@@ -202,6 +202,25 @@ test("the cursor stays in the screen when what scrolls is around the note", asyn
   }
 });
 
+test("the line breaks that are not touched keep their bytes", async () => {
+  const text = "- a\r\nb\rc\n\r\r\n\nñ\r\n";
+  await start(text);
+  expect((await note()).text).toBe(text);
+  await browser.key("cmd+right");
+  await browser.key("enter");
+  await browser.type("x");
+  expect(await note()).toEqual({ text: "- a\r\n- x\r\nb\rc\n\r\r\n\nñ\r\n", at: [7, 7] });
+  await browser.key("cmd+a");
+  expect(await browser.value("note.selected")).toBe("- a\n- x\nb\nc\n\n\n\nñ\n");
+  await browser.key("backspace");
+  await browser.key("cmd+z");
+  await browser.key("cmd+z");
+  expect((await note()).text).toBe(text);
+  // What is left between two of them does not make them one.
+  await browser.value('note.replace(4, 5, ""), note.replace(4, 6, "\\r")');
+  expect(await browser.value("new note.constructor(module, note.text).lines.length === note.lines.length")).toBe(true);
+});
+
 test("a link is told when it is pressed", async () => {
   const text = "x\none [two](https://a.b) three\n[[a page|four]]\nwww.a.b";
   await start(text);
