@@ -1,10 +1,11 @@
 //! The card of a link that is among other words, seen while the mouse rests on the link.
 use std::time::Duration;
 
-use rune::{Align, Cx, El, PointerEvent, Side, Spring, SpringPair, Transition, Tx, Vec2};
+use rune::{Align, Cx, El, PointerEvent, Side, SpringPair, Transition, Tx, Vec2};
 
 use crate::cards;
 use crate::field::{Field, HasField, link_under};
+use crate::style::movement;
 
 /// The mouse has to rest on the link, and has this time to get to the card.
 const REST: Duration = Duration::from_millis(300);
@@ -76,7 +77,7 @@ pub(crate) fn draw<S: HasField>(field: &Field, cx: &mut Cx<S>) -> Option<El> {
     let theme = &field.theme;
     let under = field.peek.under.as_ref().filter(|under| field.peek.is_open && field.cards.is_ready(&under.path))?;
     let colors = if cx.system_dark() { theme.dark } else { theme.light };
-    let time = SpringPair::with_exit_ratio(Spring::smooth(theme.time_peek, 0.0), 0.75);
+    let time = SpringPair::new(movement(theme.time_peek), movement(theme.time_peek * 0.75));
     let card = cards::draw::<S>(field, under.path.clone(), under.words.clone(), &colors, true);
     let place = rune::el().key(KEY).w(theme.card_width).max_w_full().transition(Transition::scale_anchor(0.97, Vec2::new(0.0, 0.0)).springs(time));
     let place = place.on_hover_change(|state: &mut S, is_inside, _| {

@@ -744,6 +744,32 @@ test("the styles of the program are the ones of the cards, the list and what is 
   expect((await look(".rubric-peek", null, ["transitionDuration"]))[0]).toContain("0.08s");
 });
 
+test("the plugin of the document works as it says", async () => {
+  const text = await Bun.file(join(import.meta.dir, "../docs/plugins.md")).text();
+  const [server, page] = [...text.matchAll(/```js\n([^]*?)```/g)].map(([, code]) => code);
+  const { default: plugin } = await import(`data:text/javascript,${encodeURIComponent(server)}`);
+  const manifest = page.match(/addPlugin\((.*)\);/)[1];
+  await browser.value(`(window.limit = 5000, window.asked = [], start("[[tomatoes]]\\n[[lost]]\\n", { request: (method, path) => new Promise((answer, fail) => asked.push({ said: [method, path], answer, fail })) }).then(() => editor.addPlugin(${manifest})))`);
+  const reply = async (i) => {
+    const [, path] = (await asked())[i].split(" ");
+    await answer(i, await (await plugin.fetch(new Request(`http://localhost${path}`))).json());
+  };
+  await browser.value("document.activeElement.blur()");
+  await browser.value(FRAME);
+  await reply(0);
+  await reply(1);
+  expect(await cards()).toEqual(["Tomatoes, How to grow them"]);
+  expect(await browser.errors).toEqual([]);
+  // The first manifest of the document is one that can be used.
+  await browser.value(`editor.addPlugin(${text.match(/```json\n([^]*?)```/)[1]})`);
+  await start("");
+  await browser.value(`(window.asked = [], start("", { request: (method, path) => new Promise((answer, fail) => asked.push({ said: [method, path], answer, fail })) }).then(() => editor.addPlugin(${manifest})))`);
+  await browser.type("[[any w");
+  await reply((await asked()).length - 1);
+  await browser.key("enter");
+  expect((await note()).text).toBe("[[any-words]]");
+});
+
 test("the files that are built are enough", async () => {
   const seen = await browser.value(`(async () => {
     const { createEditor } = await import("/dist/rubric.js");

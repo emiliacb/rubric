@@ -1,5 +1,5 @@
 //! What a style can change of a text, and the colors that all of them share.
-use rune::Color;
+use rune::{Color, Spring};
 use rune::tok::Family;
 
 /// What the app says of all the text.
@@ -32,6 +32,11 @@ impl Default for Theme {
     fn default() -> Self {
         Self { font: Family::Sans, size: 18.0, height: 1.5, padding: 20.0, picture_height: 480.0, card_height: 112.0, card_width: 612.0, time_picture: 0.2, time_peek: 0.15, time_press: 0.12, radius: 8.0, light: Colors::new(false), dark: Colors::new(true) }
     }
+}
+
+/// A movement with no bounce, or none at all for a time that is not above 0.
+pub(crate) fn movement(seconds: f32) -> Spring {
+    Spring::try_new(seconds, 0.0).unwrap_or(Spring::NONE)
 }
 
 #[derive(Clone, Copy)]

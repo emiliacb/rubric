@@ -945,7 +945,7 @@ fn the_app_says_how_a_card_and_what_is_selected_look() {
     let mut person = person_with_cards("abcdefgh\n[[a]]\nend");
     let light = Colors { selection: Some(rune::Color::srgb(0x00aa_0000)), card: Some(rune::Color::srgb(0x0000_bb00)), ..Colors::new(false) };
     person.window.update(|ui, tx| {
-        ui.field.theme = Theme { card_height: 60.0, card_width: 200.0, radius: 0.0, light, ..Theme::default() };
+        ui.field.theme = Theme { card_height: 60.0, card_width: 200.0, radius: 0.0, time_picture: 0.0, time_peek: 0.0, time_press: 0.0, light, ..Theme::default() };
         tx.focus("note", false);
     });
     person.key("shift+down");

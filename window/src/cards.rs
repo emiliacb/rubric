@@ -7,7 +7,7 @@ use rune::{El, Spring, SpringPair, SurfaceFit, TextStyle, Transition, Tx};
 use crate::field::{Field, HasField};
 use crate::note::Manifest;
 use crate::options::{WAIT, text};
-use crate::style::Colors;
+use crate::style::{Colors, movement};
 
 /// The questions for cards have the numbers from here, and the ones for options the others.
 pub(crate) const FIRST: u64 = 1 << 63;
@@ -114,7 +114,7 @@ pub(crate) fn draw<S: HasField>(field: &Field, path: String, words: String, colo
     let title = rune::text(ready.map_or(words.as_str(), |card| &card.title)).key("title").font(font(1.0, 600.0)).color(colors.text).truncate().w_full();
     let about = ready.filter(|card| !card.text.trim().is_empty()).map(|card| rune::text(card.text.as_str()).key("text").font(font(0.88, 400.0)).color(colors.quiet).max_lines(2).w_full());
     // What arrives after the card was seen fades in.
-    let arrives = if is_over { Transition::none() } else { Transition::asymmetric(Transition::opacity(), Transition::none()).springs(SpringPair::new(Spring::smooth(theme.time_picture, 0.0), Spring::NONE)) };
+    let arrives = if is_over { Transition::none() } else { Transition::asymmetric(Transition::opacity(), Transition::none()).springs(SpringPair::new(movement(theme.time_picture), Spring::NONE)) };
     let picture = ready.and_then(|card| (field.picture)(card.picture.as_ref()?)).filter(|picture| picture.image.error().is_none());
     let picture = picture.and_then(|picture| {
         let size = picture.size.or_else(|| picture.image.intrinsic_size())?;
@@ -133,7 +133,7 @@ pub(crate) fn draw<S: HasField>(field: &Field, path: String, words: String, colo
         state.field_mut().peek.close();
         state.link_pressed(&words, tx);
     });
-    let press = Spring::smooth(theme.time_press, 0.0);
+    let press = movement(theme.time_press);
     let card = card.press_scale(0.98).press_motion(press, press);
     let card = if is_over { card.shadow(4.0, 16.0, rune::Color::srgb(0).alpha(0.12)) } else { card };
     rune::el().w_full().py(space(field)).child(card.child(said).children(picture).children(play))
