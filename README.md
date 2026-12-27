@@ -24,11 +24,21 @@ What Markdown does not do: emphasis over several lines, a heading underlined wit
 
 ## Use it
 
-In a page, with the styles `web/rubric.css` and `plugins/markdown/markdown.css`:
+`./build.sh` makes in `dist/` the three files that a page needs. It needs only Blood, its linker and Bun.
+
+| File | Size | With gzip |
+|---|---:|---:|
+| `rubric.js` | 15.2 KB | 5.8 KB |
+| `rubric.wasm` | 114.5 KB | 40.7 KB |
+| `rubric.css` | 3.7 KB | 1.2 KB |
+
+A window needs the crate in `window/`. It builds the core by itself, with the `blood` that is in the `PATH`.
+
+In a page:
 
 ```js
-import { createEditor } from "./web/rubric.js";
-const editor = await createEditor(element, { core: "/dist/rubric.wasm", text, onChange, onLink });
+import { createEditor } from "./rubric.js";
+const editor = await createEditor(element, { core: "/rubric.wasm", text, onChange, onLink });
 editor.note.text; // the text now
 editor.marks = true; // the marks are always seen, as in a source; false hides them again
 editor.replace(from, to, "[[a note]]"); // two bytes, and the text that goes there
@@ -47,7 +57,7 @@ In a window, `Field::new("note", &text, markdown::style)`, as in `window/src/mai
 
 ## The tests
 
-`./test.sh` builds everything in `dist/` and runs all the tests. It needs [Blood](https://github.com/anomalyco/blood) 0.0.23, its linker for WebAssembly (`lld`), [Bun](https://bun.sh) and Google Chrome, and Rust.
+`./test.sh` runs `./build.sh` and all the tests. It needs [Blood](https://github.com/anomalyco/blood) 0.0.23, its linker for WebAssembly (`lld`), [Bun](https://bun.sh) and Google Chrome, and Rust.
 
 `cargo run --release -- note.md` in `window/` opens a note in a window, to try it. It saves nothing.
 

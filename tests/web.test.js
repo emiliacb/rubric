@@ -202,6 +202,20 @@ test("the cursor stays in the screen when what scrolls is around the note", asyn
   }
 });
 
+test("the files that are built are enough", async () => {
+  const seen = await browser.value(`(async () => {
+    const { createEditor } = await import("/dist/rubric.js");
+    const root = document.body.appendChild(document.createElement("div"));
+    const other = await createEditor(root, { core: "/dist/rubric.wasm", text: "a **b**" });
+    const bold = root.querySelector(".bold").textContent;
+    other.close();
+    root.remove();
+    const styles = await (await fetch("/dist/rubric.css")).text();
+    return [bold, ".rubric .hidden {", ".rubric .bold {"].map((part, i) => i ? styles.includes(part) : part);
+  })()`);
+  expect(seen).toEqual(["b", true, true]);
+});
+
 test("the line breaks that are not touched keep their bytes", async () => {
   const text = "- a\r\nb\rc\n\r\r\n\nñ\r\n";
   await start(text);
