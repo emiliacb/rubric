@@ -1,6 +1,7 @@
 /** The editor in a page. The browser gives the cursor, the selection and what the keyboard composes; the core has the text, and what is seen is drawn again from it. */
 import { ALL, LETTER, LINE, Note, WORD } from "./note.js";
 import { Cards } from "./cards.js";
+export { Cards };
 import { Options } from "./options.js";
 import { Peek } from "./peek.js";
 
@@ -145,7 +146,7 @@ export class Editor {
     this.#cards = new Cards(note, {
       request,
       picture,
-      onNone: () => {
+      onOther: () => {
         if (!this.#composing) this.#dress();
       },
     });
@@ -347,9 +348,7 @@ export class Editor {
   /** The link that the mouse opens: one where the cursor is not, or any with the command key. With alt the cursor goes in it. */
   #linkOf({ target, clientX, clientY, button, altKey, shiftKey, ctrlKey, metaKey }) {
     if (this.#onLink && !button && target.classList.contains("rubric-card")) {
-      const { line } = this.#placeOf(target.parentNode, 0);
-      const { text } = this.note.lines[line];
-      return this.note.linkAt(this.note.byteOf({ line, at: text.length - text.trimStart().length }) + 1);
+      return { from: target, text: target.target };
     }
     // A link always has a style, so it is never a text alone in its line.
     if (!this.#onLink || button || altKey || shiftKey || target.parentNode?.parentNode?.parentNode !== this.#root) return null;
@@ -414,21 +413,20 @@ export class Editor {
     const isWords = (bits) => !["fence", "code", "mark"].some((name) => bits & 1 << this.note.styles.indexOf(name));
     const pictures = this.#picturesIn(index, parts);
     const card = this.#cardIn(index, parts);
-    const key = `${card?.path} ${style} ${parts.map((part) => `${part.text.length} ${part.style}`)} ${pictures.map(({ text }) => text)}`;
+    const key = `${card?.path} ${style} ${parts.map((part) => `${part.text.length} ${part.style}`)} ${pictures.map(({ text, found }) => `${text} ${Boolean(found)}`)}`;
     const old = this.#looks.get(line);
     const isNew = old ? old !== key : style || parts.some((part) => part.style);
     if (isNew) {
       line.className = names(style);
       check(line, isWords(style));
       if (parts.length) line.replaceChildren(...parts.map((part) => drawPart(part, names, isWords)));
-      for (const { text, found, first, last } of pictures) {
-        const words = first === last ? "" : parts.slice(first, last + 1).filter(({ hides }) => !hides).map((part) => part.text).join("");
+      for (const { text, found, words, last } of pictures.filter((one) => one.found)) {
         line.childNodes[last].append(drawPicture(found, words, () => {
           this.#failed.add(text);
           if (!this.#composing) this.#dress();
         }));
       }
-      if (card) line.append(this.#cards.draw(card.path, card.text));
+      for (const { path, words, text } of [...pictures.filter(({ found }) => !found), ...(card ? [card] : [])]) line.append(this.#cards.draw(path, words || text, text));
     }
     this.#looks.set(line, key);
     for (const [i, { style: has, hides }] of parts.entries()) {
@@ -453,10 +451,10 @@ export class Editor {
     return path ? { ...alone, path } : null;
   }
 
-  /** The pictures of a line that can be loaded, with the first and the last of the parts where each one is written. */
+  /** The pictures of a line that can be loaded, with the first and the last of the parts where each one is written. One that the program has not is what a plugin says of it: another picture, or the `path` of a card. */
   #picturesIn(index, parts) {
     const { note } = this;
-    const bit = 1 << note.styles.indexOf("picture");
+    const [bit, mark] = ["picture", "mark"].map((name) => 1 << note.styles.indexOf(name));
     if (!parts.some(({ style }) => style & bit)) return [];
     const [low, high] = this.#near ? [Math.min(...this.#near), Math.max(...this.#near)] : [1, 0];
     const pictures = [];
@@ -470,13 +468,19 @@ export class Editor {
         const link = note.linkAt(next + 1);
         if (!link || link.to <= next) break;
         next = link.to;
-        const found = this.#failed.has(link.text) ? null : this.#pictureOf(link.text);
         const isAway = low > high || high < link.from || low > link.to;
-        pictures.push({ ...link, found: typeof found === "string" ? { src: found } : found, first: i, last: i, isAway });
+        const hasFailed = this.#failed.has(link.text);
+        const own = hasFailed ? null : this.#pictureOf(link.text);
+        const path = own || hasFailed || this.#marks ? "" : this.#cards.pathOf(link.from + 1, !isAway);
+        const found = own ?? this.#cards.pictureOf(path);
+        pictures.push({ ...link, found: typeof found === "string" ? { src: found } : found, path, first: i, last: i, isAway });
       }
       start = end;
     }
-    return pictures.filter(({ found }) => found);
+    return pictures.filter(({ found, path }) => found || path).map((one) => {
+      const words = one.first === one.last ? "" : parts.slice(one.first, one.last + 1).filter(({ hides, style }) => !hides && !(style & mark)).map((part) => part.text).join("");
+      return { ...one, words };
+    });
   }
 
   /** Between lines, as when the note gets the keys, a browser would compose outside of them. */

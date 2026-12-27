@@ -624,7 +624,7 @@ impl Person {
 
 #[test]
 fn a_link_that_is_alone_in_its_line_has_a_card_below_it() {
-    let text = "[[a b]]\nand [[c]]\n  https://x.org/é  \n[[none]]\n[[bad]]\n![p](https://x.org/1.png)\nend";
+    let text = "[[a b]]\nand [[c]]\n  <https://x.org/é>  \n[[none]]\n[[bad]]\n![p](no.png)\nend";
     let mut person = person_with_cards(text);
     assert_eq!(person.paths(), ["/cards/note?of=a%20b", "/cards/page?of=https%3A%2F%2Fx.org%2F%C3%A9", "/cards/note?of=none", "/cards/note?of=bad"]);
     let before: Vec<_> = (0..7).map(|line| person.middle_of(line)).collect();
@@ -652,6 +652,30 @@ fn a_link_that_is_alone_in_its_line_has_a_card_below_it() {
 }
 
 #[test]
+fn a_picture_that_the_app_has_not_is_the_card_or_the_picture_that_a_plugin_says() {
+    let text = "![a page](https://x.org/a)\n![a photo](https://x.org/b)\n![gone](https://x.org/c)\n[a link](https://y.org) https://z.org\nend";
+    let mut person = person_with_cards(text);
+    let paths = ["a", "b", "c"].map(|name| format!("/cards/page?of=https%3A%2F%2Fx.org%2F{name}"));
+    assert_eq!(person.paths(), paths);
+    let before = person.middle_of(4);
+    person.answer(0, Some(r#"{ "title": "A page", "text": "said" }"#));
+    assert_eq!(person.middle_of(4), before);
+    person.answer(1, Some(r#"{ "title": "A photo", "picture": "16-9.png", "isPicture": true, "width": 320, "height": 180 }"#));
+    person.answer(2, Some("null"));
+    assert_eq!(paths.map(|path| person.has_card(&path)), [true, false, false]);
+    person.picture("window-previews.png");
+    let (x, y) = person.window.runtime_mut().find("card /cards/page?of=https%3A%2F%2Fx.org%2Fa").unwrap();
+    person.press_at(x, y, 1);
+    assert_eq!(person.window.state_mut().links, ["https://x.org/a"]);
+    // Where the cursor is, it is seen as it is written, and its card stays.
+    person.window.update(|_, tx| tx.focus("note", false));
+    person.key("cmd+up");
+    assert!(person.has_card("/cards/page?of=https%3A%2F%2Fx.org%2Fa"));
+    person.key("down");
+    assert_eq!(person.note(), (text.into(), 27, 27));
+}
+
+#[test]
 fn the_keys_go_past_a_card_and_an_address_is_not_asked_while_it_is_written() {
     let mut person = person_with_cards("[[a]]\nb");
     person.window.update(|_, tx| tx.focus("note", false));
@@ -660,7 +684,7 @@ fn the_keys_go_past_a_card_and_an_address_is_not_asked_while_it_is_written() {
         person.key(key);
         assert_eq!(person.note().2, head, "{key}");
     }
-    person.write("\nhttps://x.org/ab");
+    person.write("\n<https://x.org/ab>");
     person.window.step_frame().unwrap();
     assert_eq!(person.paths().len(), 1);
     person.key("up");

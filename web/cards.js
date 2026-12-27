@@ -11,17 +11,17 @@ export class Cards {
   #request;
   /** What is loaded for the address of a picture. */
   #pictureOf;
-  /** Something that was drawn has no card. */
-  #onNone;
+  /** Something that was drawn as a card is not one: there is none, or it is a picture. */
+  #onOther;
   #plugins = [];
   /** What was answered for each path: a card, null if there is none, or a promise of it. */
   #known = new Map();
 
-  constructor(note, { request, picture, onNone }) {
+  constructor(note, { request, picture, onOther }) {
     this.#note = note;
     this.#request = request;
     this.#pictureOf = picture;
-    this.#onNone = onNone;
+    this.#onOther = onOther;
   }
 
   add(manifest) {
@@ -41,15 +41,23 @@ export class Cards {
     return "";
   }
 
+  /** What is drawn for a path if its answer says that it is a picture, as what the program says of one. */
+  pictureOf(path) {
+    const { isPicture, picture, width, height } = this.#known.get(path) ?? {};
+    const found = isPicture === true && typeof picture === "string" ? this.#pictureOf(picture) : null;
+    return typeof found === "string" ? { src: found, width, height } : found;
+  }
+
   /** What was answered for a path, or a promise of it. */
   get(path) {
     if (!this.#known.has(path)) this.#known.set(path, this.#ask(path));
     return this.#known.get(path);
   }
 
-  /** Until its card arrives it says only the words. */
-  draw(path, words) {
+  /** Until its card arrives it says only the words. A press on it goes to `target`. */
+  draw(path, words, target = words) {
     const element = document.createElement("span");
+    element.target = target;
     element.className = "rubric-card";
     element.contentEditable = "false";
     // What is in it is not in the text of the note.
@@ -58,7 +66,7 @@ export class Cards {
     const known = this.get(path);
     if (known instanceof Promise) {
       known.then((card) => {
-        if (!card) return this.#onNone();
+        if (!card || card.isPicture === true) return this.#onOther();
         if (!card.title) return;
         this.#fill(element, card);
         element.classList.add("rubric-arrived");

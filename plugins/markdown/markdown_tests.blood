@@ -99,10 +99,10 @@ test "links" {
         ("[a [b](c)](d)", "[a <[>{link b}<](c)>](d)"),
         ("[[a b]] [[a|c]] [[]]", "<[[>{link a b}<]]> <[[a|>{link c}<]]> [[]]"),
         ("<https://a.b/c> <a>", "<<>{link https://a.b/c}<>> <a>"),
-        ("(see https://a.b/c_d_(e)), www.f.g.", "(see {link https://a.b/c_d_(e)}), {link www.f.g}."),
+        ("(see https://a.b/c_d_(e)), www.f.g.", "(see https://a.b/c_d_(e)), www.f.g."),
         ("xhttps://a https://", "xhttps://a https://"),
         ("[https://a.b](https://a.b)", "<[>{link https://a.b}<](https://a.b)>"),
-        ("[see https://a.b] www.c.d", "[see {link https://a.b}] {link www.c.d}"),
+        ("[see https://a.b] www.c.d", "[see https://a.b] www.c.d"),
     ]) == ""
 }
 
@@ -133,7 +133,7 @@ test "enter goes on with a list, and ends it" {
 test "a link says where it leads" {
     let cases = [
         ("[a](b) c", "b"), ("[a *b*](/c(d) \"e\")", "/c(d)"), ("[a](<b c> 'd')", "b c"), ("[a]( b\\)c )", "b\\)c"), ("[a]()", ""), ("[a](<>)", ""),
-        ("[[a b]]", "a b"), ("[[a|c]]", "a"), ("[[a\\|c]]", "a"), ("[[|c]]", "|c"), ("<https://a.b/c>", "https://a.b/c"), ("www.a.b.", "www.a.b"), ("![a](b.png)", "b.png"),
+        ("[[a b]]", "a b"), ("[[a|c]]", "a"), ("[[a\\|c]]", "a"), ("[[|c]]", "|c"), ("<https://a.b/c>", "https://a.b/c"), ("![a](b.png)", "b.png"),
         ("[![a](b)](c)", "b"), ("- [ ] [a](b)", "b"), ("# [[a]]", "a"), ("**[a](b)**", "b"),
     ]
     for (text, target) in cases {

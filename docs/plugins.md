@@ -39,7 +39,7 @@ After `[[any wo` Rubric asks `GET /notes/find?q=any%20wo`. The answer is a list:
 
 ## Card: what a link leads to
 
-A link gets a card if it starts with `starts`, or if its address does. Rubric asks `GET /notes/page?of=https%3A%2F%2Fx.org`. The answer is a card, or `null` for none:
+A link gets a card if it starts with `starts`, or if its address does. With `"starts": "!["` only the pictures that the program has not get one, so `![words](address)` shows a page. Rubric asks `GET /notes/page?of=https%3A%2F%2Fx.org`. The answer is a card, or `null` for none:
 
 ```json
 { "title": "A page", "text": "what it is about", "picture": "a-page.png", "isVideo": true }
@@ -47,6 +47,8 @@ A link gets a card if it starts with `starts`, or if its address does. Rubric as
 
 - Only `title` is needed. `picture` is an address that the program's `picture` understands, as in `![](a-page.png)`.
 - A link that is alone in its line has its card below it, and is asked when it comes into view. Another one shows it while the mouse rests on it, or in a page after a touch.
+- `{ "title": "A photo", "picture": "a.png", "isPicture": true, "width": 1200, "height": 630 }` says that the address of a `![words](address)` leads to a picture, which is seen as any other one, and not as a card. With its size nothing below it moves when it is loaded.
+- The card of a `![words](address)` is below its line, also among other words, and its words hide while the cursor is away. With `null` it is a link.
 - Each path is asked once for as long as the editor is there. An address that is being written is asked when the cursor leaves it.
 - A card has the same height before it arrives, so nothing moves.
 

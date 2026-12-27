@@ -622,7 +622,7 @@ const cards = () => browser.value('[...document.querySelectorAll(".rubric-card")
 const tops = () => browser.value('[...document.querySelectorAll("#note > div > div")].map((line) => line.getBoundingClientRect().top)');
 
 test("a link that is alone in its line has a card below it", async () => {
-  await startCards("[[a b]]\nand [[c]]\n  https://x.org/é  \n[[none]]\n[[bad]]\n![p](1-1.png)\n[x](https://y.org)\nend");
+  await startCards("[[a b]]\nand [[c]]\n  <https://x.org/é>  \n[[none]]\n[[bad]]\n![p](1-1.png)\n[x](https://y.org)\nend");
   expect(await asked()).toEqual(["GET /cards/note?of=a%20b", "GET /cards/page?of=https%3A%2F%2Fx.org%2F%C3%A9", "GET /cards/note?of=none", "GET /cards/note?of=bad", "GET /cards/page?of=https%3A%2F%2Fy.org"]);
   expect(await cards()).toEqual(["a b", "https://x.org/é", "none", "bad", "https://y.org"]);
   const before = await tops();
@@ -641,6 +641,35 @@ test("a link that is alone in its line has a card below it", async () => {
   await browser.value("editor.marks = false");
   expect((await cards()).length).toBe(4);
   expect((await asked()).length).toBe(5);
+  expect(await browser.errors).toEqual([]);
+});
+
+test("a picture that the program has not is the card or the picture that a plugin says", async () => {
+  const text = "![a page](https://x.org/no)\na ![](https://x.org/2/no) b\n![gone](https://x.org/3/no)\n[a link](https://y.org) https://z.org\nend";
+  await startCards(text);
+  expect(await asked()).toEqual(["", "2%2F", "3%2F"].map((name) => `GET /cards/page?of=https%3A%2F%2Fx.org%2F${name}no`));
+  expect(await cards()).toEqual(["a page", "https://x.org/2/no", "gone"]);
+  expect(await seen()).toBe("\na  b\n\na link https://z.org\nend");
+  const before = await tops();
+  await answer(0, { title: "A page", text: "said" });
+  expect(await tops()).toEqual(before);
+  await answer(1, { title: "A photo", picture: "16-9.png", isPicture: true, width: 320, height: 180 });
+  await answer(2, null);
+  await browser.value(ARRIVED);
+  await browser.value(FRAME);
+  expect(await cards()).toEqual(["A page, said"]);
+  expect(await boxes()).toEqual([[320, 180]]);
+  expect(await seen()).toBe("\na  b\ngone\na link https://z.org\nend");
+  const [x, y] = await browser.value('(() => { const { x, y } = document.querySelector(".rubric-card").getBoundingClientRect(); return [x + 20, y + 20]; })()');
+  for (const type of ["mousePressed", "mouseReleased"]) await browser.cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+  expect(await browser.value("links")).toEqual(["https://x.org/no"]);
+  // Where the cursor is, it is seen as it is written, and its card stays.
+  await browser.value('document.querySelector("#note").focus()');
+  await browser.key("cmd+up");
+  await browser.value(FRAME);
+  expect(await seen()).toBe("![a page](https://x.org/no)\na  b\ngone\na link https://z.org\nend");
+  expect(await cards()).toEqual(["A page, said"]);
+  expect(await both()).toEqual([text, text]);
   expect(await browser.errors).toEqual([]);
 });
 
@@ -670,7 +699,7 @@ test("a card stays while the cursor is in its link, and an address is not asked 
   await browser.key("up");
   expect((await note()).at).toEqual([5, 5]);
   await browser.key("cmd+down");
-  await browser.type("\nhttps://x.org/ab");
+  await browser.type("\n<https://x.org/ab>");
   expect((await asked()).length).toBe(1);
   await browser.key("up");
   await browser.value(FRAME);
@@ -690,7 +719,7 @@ test("a card stays while the cursor is in its link, and an address is not asked 
 
 test("a link among other words has its card while the mouse rests on it", async () => {
   const wait = (time) => browser.value(`new Promise((done) => setTimeout(done, ${time}))`);
-  await startCards("see [[a]] and [[none]] or https://x.org/v, with words");
+  await startCards("see [[a]] and [[none]] or <https://x.org/v>, with words");
   expect(await asked()).toEqual([]);
   const move = async (words) => {
     const [x, y] = await browser.value(`(() => { for (const part of document.querySelector("#note > div > div").childNodes) if (part.textContent === "${words}") { const place = document.createRange(); place.selectNodeContents(part); const { x, y, width, height } = place.getBoundingClientRect(); return [x + Math.min(width / 2, 20), y + height / 2]; } })()`);
@@ -893,7 +922,7 @@ test("the rows of a table that start with no pipe have the same columns", async 
 });
 
 test("a link is told when it is pressed", async () => {
-  const text = "x\none [two](https://a.b) three\n[[a page|four]]\nwww.a.b";
+  const text = "x\none [two](https://a.b) three\n[[a page|four]]\n<www:a.b>";
   await start(text);
   const links = () => browser.value("links");
   const press = async ([x, y], modifiers) => {
@@ -907,7 +936,7 @@ test("a link is told when it is pressed", async () => {
   await press(await at("two"));
   await press(await at("four"));
   await press(await at("www"));
-  expect(await links()).toEqual(["https://a.b", "a page", "www.a.b"]);
+  expect(await links()).toEqual(["https://a.b", "a page", "www:a.b"]);
   expect((await note()).at).toEqual([0, 0]);
   await browser.value('document.querySelector("#note").blur()');
   await press(await at("four"));

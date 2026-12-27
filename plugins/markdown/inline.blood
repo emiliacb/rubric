@@ -59,7 +59,7 @@ priv fn inline(text: str, from: u64, to: u64, mut out: Vec<rubric.Range>, mut li
                 next = end + 1
             }
         } else if c == 'h' || c == 'w' {
-            next = bare_link(line, from, at, to, if brackets.is_empty() { '<' } else { ']' }, mut out, mut links)
+            next = after_bare(line, from, at, to, if brackets.is_empty() { '<' } else { ']' })
         }
         at = next
     }
@@ -161,8 +161,8 @@ priv fn starts(line: [u8], at: u64, to: u64, word: str) -> bool {
     at + word.len() < to && std.slice.eq(line[at..at + word.len()], word)
 }
 
-/// An address that is written with nothing around, up to `stop`. What ends a sentence is not of it.
-priv fn bare_link(line: [u8], from: u64, at: u64, to: u64, stop: u8, mut out: Vec<rubric.Range>, mut links: Vec<rubric.Link>) -> u64 {
+/// Where an address that is written with nothing around ends, up to `stop`. It is plain text, and the marks in it are of it. What ends a sentence is not.
+priv fn after_bare(line: [u8], from: u64, at: u64, to: u64, stop: u8) -> u64 {
     if at > from && (std.text.is_ascii_alnum(line[at - 1]) || line[at - 1] >= 0x80) { return at + 1 }
     if !starts(line, at, to, "https://") && !starts(line, at, to, "http://") && !starts(line, at, to, "www.") { return at + 1 }
     let end = at
@@ -177,8 +177,6 @@ priv fn bare_link(line: [u8], from: u64, at: u64, to: u64, stop: u8, mut out: Ve
         if last == ')' && depth < 0 { depth += 1 } else if !ends_sentence(last) { break }
         end -= 1
     }
-    out.push(rubric.Range { from: at, to: end, style: LINK })
-    links.push(rubric.Link { from: at, to: end, target_from: at, target_to: end })
     end
 }
 

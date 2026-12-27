@@ -2,7 +2,7 @@
 
 A Markdown editor that shows the text as it will look: the marks hide when the cursor leaves them. It is for a web page and for a desktop window drawn with [Rune](https://github.com/anomalyco/rune). Both share the core, in [Blood](https://github.com/anomalyco/blood), and the plugins.
 
-**Markdown can be written in a page and in a window: headings, bold, italics, strike, code, quotes, lists, tasks, rules, links, tables and pictures. The links have cards, with what the program says of each one. A task is not ticked with a press.** Blood is pre-alpha, and Rubric is not for production.
+**Markdown can be written in a page and in a window: headings, bold, italics, strike, code, quotes, lists, tasks, rules, links, tables and pictures. An address alone is plain text, `[words](address)` is a link, and `![words](address)` is a picture or a card, with what the program says of it. A task is not ticked with a press.** Blood is pre-alpha, and Rubric is not for production.
 
 ## The core and the plugins
 
@@ -45,7 +45,7 @@ editor.close();
 
 A press on a link calls `onLink` with its address as it is written, or with the page of a `[[page]]`. It opens nothing alone. If the cursor is in the link, or its marks are always seen, a press puts the cursor there, and cmd+click calls `onLink`; alt+click always puts the cursor in it. The arrows do too. To select with the mouse, start beside the link or hold alt.
 
-`picture(address)` says what is loaded for `![words](address)`: `{ src, width, height }`, only `src`, or `null` for nothing. Without it no note loads anything, and a picture is seen as a link, as one that does not arrive. With its size nothing moves when it arrives; without it, it gets a place of 16 by 9. It is seen below its words while the cursor is in them, and is at most `--rubric-picture-height` high.
+`picture(address)` says what is loaded for `![words](address)`: `{ src, width, height }`, only `src`, or `null` for nothing: then it is what [a plugin](docs/plugins.md) says of the address, a card or another picture, or else a link. Without it no note loads anything. One that does not arrive is a link too. With its size nothing moves when it arrives; without it, it gets a place of 16 by 9. It is seen below its words while the cursor is in them, and is at most `--rubric-picture-height` high.
 
 `onPictures(files)` gets the pictures that are pasted or dropped, and answers the text that is written for them, as `![](photo.png)`, or a promise of it, or `null`. It is written where the cursor was, wherever that is by then. Rubric keeps and sends no picture.
 
