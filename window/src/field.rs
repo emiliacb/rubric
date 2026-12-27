@@ -355,6 +355,11 @@ fn press<S: HasField>(field: &mut Field, event: &KeyEvent, tx: &mut Tx) -> bool 
             go_to_line::<S>(field, event.key == Key::Down, mods.shift, tx);
             return true;
         }
+        Key::Home | Key::End if mods.ctrl => field.note.move_by(Unit::All, event.key == Key::End, mods.shift),
+        Key::Home | Key::End => {
+            go_to_edge::<S>(field, event.key == Key::End, mods.shift, tx);
+            return true;
+        }
         Key::Command('a') => {
             field.note.move_by(Unit::All, false, false);
             field.note.move_by(Unit::All, true, true);
@@ -382,6 +387,24 @@ fn press<S: HasField>(field: &mut Field, event: &KeyEvent, tx: &mut Tx) -> bool 
 }
 
 /// Up and down go by what is seen, because one line of the text can be folded in many.
+/// Goes to the end of the row that is seen, or to its start.
+fn go_to_edge<S: HasField>(field: &Field, forward: bool, extend: bool, tx: &mut Tx) {
+    let [left, top, _, height] = field.cursor;
+    let x = if forward { left + field.width } else { left - field.width };
+    tx.text_at_in(field.key, x, top + height / 2.0, true, move |state: &mut S, hit, tx| {
+        let field = state.field_mut();
+        let Some(byte) = hit.and_then(|hit| field.byte_of(hit.key()?, hit.offset())) else { return };
+        let (line, at) = field.note.place_of(byte);
+        let text = &field.note.lines[line].text;
+        // The place after the space where a line folds is seen in the next row.
+        let is_fold = forward && at < text.len() && text[..at].ends_with(' ');
+        let head = field.past(byte - usize::from(is_fold), if extend { field.note.anchor } else { byte });
+        field.note.select(if extend { field.note.anchor } else { head }, head);
+        field.changed(tx);
+        options::look(state, false, tx);
+    });
+}
+
 fn go_to_line<S: HasField>(field: &mut Field, down: bool, extend: bool, tx: &mut Tx) {
     let [left, top, _, height] = field.cursor;
     let x = field.column.unwrap_or(left);

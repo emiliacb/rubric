@@ -129,6 +129,8 @@ impl Person {
             "backspace" => Key::Backspace,
             "delete" => Key::Delete,
             "enter" => Key::Enter,
+            "home" => Key::Home,
+            "end" => Key::End,
             "tab" => Key::Tab,
             "escape" => Key::Escape,
             letter => Key::Command(letter.chars().next().unwrap()),
@@ -757,6 +759,24 @@ fn a_file_that_is_dropped_is_written_where_it_falls() {
     assert_eq!(person.names(), ["/x/b.jpg"]);
     person.write_given(0, Some("![]()"));
     assert_eq!(person.note(), ("one two\n![]()three".into(), 13, 13));
+}
+
+#[test]
+fn home_and_end_stay_in_the_row_that_is_seen() {
+    let mut person = Person::new(&"some words here ".repeat(20));
+    person.key("end");
+    let end = person.note().2;
+    assert!((40..160).contains(&end), "{end}");
+    person.key("end");
+    assert_eq!(person.note().2, end);
+    person.key("home");
+    assert_eq!(person.note().2, 0);
+    person.key("down");
+    person.key("shift+end");
+    let (_, from, to) = person.note();
+    assert!(from == end + 1 && to > from + 40, "{from} {to}");
+    person.key("home");
+    assert_eq!(person.note().2, from);
 }
 
 #[test]

@@ -439,6 +439,25 @@ export class Editor {
     return cursor.getClientRects()[0] ?? focusNode.getBoundingClientRect();
   }
 
+  /** Goes to the end of the row that is seen, or to its start. A sign, as the one of a list, is a box where the browser would stay. */
+  #goToEdge(forward, extend) {
+    const selection = getSelection();
+    let sign = null;
+    for (;;) {
+      selection.modify(extend ? "extend" : "move", forward ? "forward" : "backward", "lineboundary");
+      const before = sign;
+      sign = selection.focusNode.parentElement;
+      const beside = forward ? sign.nextSibling : sign.previousSibling;
+      if (!beside || sign === before || getComputedStyle(sign).display !== "inline-block") break;
+      // Chrome takes the place just beside it as one in it.
+      const { line, at } = this.#placeOf(forward ? beside : sign, 0);
+      const place = textAt(this.#lines[line], forward ? at + 1 : at - 1);
+      if (extend) selection.extend(...place);
+      else selection.collapse(...place);
+    }
+    this.#scroll();
+  }
+
   /** Answers false if the browser has to do it, as at the two ends of the note and of what is seen. */
   #goUpOrDown(down, extend) {
     this.#take();
@@ -610,6 +629,9 @@ export class Editor {
       this.#take();
       note.move(isMac && metaKey ? LINE : (isMac ? altKey : ctrlKey) ? WORD : LETTER, key === "ArrowRight", shiftKey);
       this.#show();
+    } else if ((key === "Home" || key === "End") && !altKey && !ctrlKey && !metaKey) {
+      event.preventDefault();
+      this.#goToEdge(key === "End", shiftKey);
     } else if (isUpOrDown && this.#column === null) {
       this.#column = this.#cursor()?.left ?? null;
       this.#isColumnLost = false;

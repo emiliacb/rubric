@@ -48,5 +48,8 @@
   {"name":"the start of a line goes past the marks at the start of the one above","do":[{"type":"**b** x\ny"},{"key":"cmd+left"},{"key":"up"},{"type":"Z"}],"text":"Z**b** x\ny","at":[1,1]},
   {"name":"enter goes on with a list and ends it","do":[{"type":"- [x] one"},{"key":"enter"},{"type":"two"},{"key":"enter"},{"key":"enter"},{"type":"end"}],"text":"- [x] one\n- [ ] two\nend","at":[23,23]},
   {"name":"a new item is undone whole","do":[{"type":"9. one"},{"key":"enter"},{"key":"cmd+z"},{"key":"cmd+shift+z"},{"type":"x"}],"text":"9. one\n10. x","at":[12,12]},
-  {"name":"shift and enter only break the line","do":[{"type":"- one"},{"key":"shift+enter"},{"type":"two"}],"text":"- one\ntwo","at":[9,9]}
+  {"name":"shift and enter only break the line","do":[{"type":"- one"},{"key":"shift+enter"},{"type":"two"}],"text":"- one\ntwo","at":[9,9]},
+  {"name":"home and end go to the ends of the row","do":[{"type":"- one two\n**b** c"},{"key":"home"},{"type":"1"},{"key":"end"},{"type":"2"},{"key":"up"},{"key":"home"},{"key":"end"},{"type":"3"},{"key":"home"},{"key":"shift+end"},{"type":"4"}],"text":"4\n1**b** c2","at":[1,1]},
+  {"name":"shift and home select past a task","do":[{"type":"- [ ] ab"},{"key":"left"},{"key":"shift+home"},{"type":"x"}],"text":"- xb","at":[3,3]},
+  {"name":"shift and end select past a bullet","do":[{"type":"- one"},{"key":"home"},{"key":"shift+end"},{"type":"x"}],"text":"x","at":[1,1]}
 ]

@@ -28,7 +28,7 @@ What Markdown does not do: emphasis over several lines, a heading underlined wit
 
 | File | Size | With gzip |
 |---|---:|---:|
-| `rubric.js` | 22.9 KB | 8.7 KB |
+| `rubric.js` | 23.4 KB | 8.9 KB |
 | `rubric.wasm` | 149.9 KB | 53.7 KB |
 | `rubric.css` | 6.4 KB | 2.1 KB |
 
