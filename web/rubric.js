@@ -284,8 +284,53 @@ export class Editor {
 
   /** Writes a text where the one between two bytes was, and leaves the cursor after it. */
   replace(from, to, text) {
-    this.#recover();
+    this.settle();
     this.#draw(this.note.replace(from, to, text));
+  }
+
+  /** Selects what is between two bytes. The note keeps it until it gets the keys. */
+  select(from, to) {
+    this.settle();
+    this.note.select(from, to);
+    if (document.activeElement === this.#root) this.#show();
+    else this.#dress();
+  }
+
+  /** Another line, which goes on with a list, as Enter makes it when the program does not take it. */
+  enter() {
+    this.settle();
+    this.#take();
+    this.#draw(this.note.enter());
+  }
+
+  /** What is seen, also what is being composed and is not in the note yet. Each line break is one letter, and `from` and `to` are the letters before the two ends of the selection. */
+  get written() {
+    const { note } = this;
+    const lines = note.lines.map((line) => line.text);
+    const lettersOf = ({ line, at }) => lines.slice(0, line).reduce((sum, { length }) => sum + length + 1, at);
+    const { focusNode, focusOffset } = getSelection();
+    const { line } = note.placeOf(note.head);
+    if (this.#composing && this.#isIn(line, focusNode)) {
+      lines[line] = this.#lines[line].textContent;
+      const at = lettersOf({ line, at: this.#lettersBefore(line, focusNode, focusOffset) });
+      return { text: lines.join("\n"), from: at, to: at };
+    }
+    if (!this.#composing) this.#take();
+    const [from, to] = [note.anchor, note.head].sort((a, b) => a - b).map((byte) => lettersOf(note.placeOf(byte)));
+    return { text: lines.join("\n"), from, to };
+  }
+
+  /** What is being composed is written as it is now, as when a button sends it. */
+  settle() {
+    if (!this.#composing) return;
+    const { line } = this.note.placeOf(this.note.head);
+    if (this.#isIn(line, getSelection().focusNode)) this.#composed("");
+    else this.#recover();
+  }
+
+  /** Whether what is composed is all in a line. */
+  #isIn(line, node) {
+    return this.note.anchor === this.note.head && this.#lines[line].contains(node);
   }
 
   #byteOf(node, offset) {
@@ -512,7 +557,7 @@ export class Editor {
     if (!this.#root.contains(focusNode)) return null;
     const cursor = document.createRange();
     cursor.setStart(focusNode, focusOffset);
-    return cursor.getClientRects()[0] ?? focusNode.getBoundingClientRect();
+    return cursor.getClientRects()[0] ?? (focusNode.nodeType === Node.TEXT_NODE ? focusNode.parentElement : focusNode).getBoundingClientRect(); // a text that is not seen has none
   }
 
   /** Goes to the end of the row that is seen, or to its start. A sign, as the one of a list, is a box where the browser would stay. */
@@ -685,7 +730,7 @@ export class Editor {
 
   #key(event) {
     this.#isHeld = event.altKey || event.ctrlKey || event.metaKey;
-    if (event.isComposing) return;
+    if (event.isComposing || event.defaultPrevented) return; // the program can take a key before the note
     this.#recover();
     const { key, altKey, ctrlKey, metaKey, shiftKey } = event;
     const { note } = this;
@@ -802,12 +847,12 @@ export class Editor {
     const { line } = note.placeOf(note.head);
     const { focusNode, focusOffset } = getSelection();
     // Safari takes an empty line out of the page and writes in its place, and it can write beside a line.
-    if (note.anchor !== note.head || !this.#lines[line].contains(focusNode)) {
+    if (!this.#isIn(line, focusNode)) {
       this.#restore();
       this.#drawAround(note.insert(data));
       return;
     }
-    const cursor = this.#byteOfWritten(line, focusNode, focusOffset);
+    const cursor = this.#lettersBefore(line, focusNode, focusOffset);
     const before = [...note.lines[line].text];
     const after = [...this.#lines[line].textContent];
     const head = [...note.lines[line].text.slice(0, note.placeOf(note.head).at)].length;
@@ -826,7 +871,7 @@ export class Editor {
     this.#drawAround({ first: line, removed: 1, added: 1 });
   }
 
-  #byteOfWritten(line, node, offset) {
+  #lettersBefore(line, node, offset) {
     const before = document.createRange();
     before.setStart(this.#lines[line], 0);
     before.setEnd(node, offset);
