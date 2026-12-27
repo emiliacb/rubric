@@ -16,6 +16,8 @@ unsafe extern "C" {
     fn rubric_look(note: u64, first: u32, count: u32, from: u32, to: u32, out: *mut u32, room: usize) -> u32;
     fn rubric_enter(note: u64, out: *mut u32, places: usize) -> u32;
     fn rubric_link(note: u64, at: u32, out: *mut u32, places: usize) -> u32;
+    fn rubric_wait(note: u64) -> u32;
+    fn rubric_settle(note: u64, number: u32, text: *const u8, size: usize, out: *mut u32, places: usize) -> u32;
     fn rubric_styles(out: *mut u8, room: usize) -> u32;
     fn rubric_check(manifest: *const u8, size: usize, out: *mut u8, room: usize) -> u32;
     fn rubric_question(note: u64, manifest: *const u8, size: usize, out: *mut u8, room: usize) -> u32;
@@ -82,6 +84,8 @@ fn fields_of<'a>(texts: impl IntoIterator<Item = &'a String>) -> Vec<u8> {
 
 pub struct Note {
     core: u64,
+    /// How many times the note was opened. A place that waits is only of one.
+    opened: u64,
     next_id: u64,
     pub lines: Vec<Line>,
     pub anchor: usize,
@@ -92,7 +96,7 @@ pub struct Note {
 
 impl Note {
     pub fn new(text: &str) -> Self {
-        let mut note = Self { core: open(text), next_id: 0, lines: Vec::new(), anchor: 0, head: 0, changes: 0 };
+        let mut note = Self { core: open(text), opened: 0, next_id: 0, lines: Vec::new(), anchor: 0, head: 0, changes: 0 };
         let size = unsafe { rubric_size(note.core) };
         let bytes = read(note.core, 0, usize::try_from(size).expect("the core lost the note")).expect("the core lost the note");
         note.lines = note.lines_of(&bytes);
@@ -108,6 +112,7 @@ impl Note {
         }
         other.next_id += self.next_id;
         other.changes = self.changes + 1;
+        other.opened = self.opened + 1;
         *self = other;
     }
 
@@ -221,6 +226,18 @@ impl Note {
         self.act(|core, out| unsafe { rubric_choose(core, plugin.0.as_ptr(), plugin.0.len(), chosen.as_ptr(), chosen.len(), out, 5) });
     }
 
+    /// Keeps the place of the cursor for what `settle` writes later, and answers its number. It is lost if the note is opened again.
+    pub fn wait(&mut self) -> u64 {
+        self.opened << 32 | u64::from(unsafe { rubric_wait(self.core) })
+    }
+
+    /// Writes in a place that waited, and the cursor stays in its words.
+    pub fn settle(&mut self, number: u64, text: &str) {
+        if number >> 32 == self.opened {
+            self.act(|core, out| unsafe { rubric_settle(core, number as u32, text.as_ptr(), text.len(), out, 5) });
+        }
+    }
+
     pub fn select(&mut self, anchor: usize, head: usize) {
         self.act(|core, out| unsafe { rubric_select(core, anchor as u32, head as u32, out, 5) });
     }
@@ -250,6 +267,7 @@ impl Note {
             eprintln!("the core lost the note, so it opens again");
             unsafe { rubric_close(self.core) };
             self.core = open(&self.text());
+            self.opened += 1;
             unsafe { rubric_select(self.core, self.anchor as u32, self.head as u32, out.as_mut_ptr(), 5) };
         } else if code == DONE {
             (self.anchor, self.head) = (anchor, head);

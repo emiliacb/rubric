@@ -2,12 +2,13 @@
 use std::sync::Arc;
 
 use rubric_window::field::{self, Field, HasField, Picture, view};
+use rubric_window::given::{self, Given};
 use rubric_window::markdown;
 use rubric_window::options;
 use rubric_window::style::{Colors, Theme};
 use rune::rune_json::{Value, parse_owned};
 use rune::tooling::{HeadlessStepper, HeadlessStepperConfig};
-use rune::{App, AppSpec, Cx, El, ImageCache, Ime, Key, KeyEvent, Mods, PhysicalInput, ScrollSpec, Tx};
+use rune::{App, AppSpec, ClipboardContent, ClipboardImage, Cx, El, ImageCache, Ime, Key, KeyEvent, Mods, PhysicalInput, ScrollSpec, Tx};
 
 struct Ui {
     field: Field,
@@ -24,6 +25,8 @@ struct Ui {
     sent: Vec<String>,
     /// The field is at the bottom of the window.
     is_low: bool,
+    /// The number and the names of the pictures that were given, if the app takes them.
+    given: Option<Vec<(u64, String)>>,
 }
 
 impl HasField for Ui {
@@ -50,6 +53,16 @@ impl HasField for Ui {
         self.sent.push(text);
         self.field.open("", tx);
         true
+    }
+    fn takes_pictures(&self) -> bool {
+        self.given.is_some()
+    }
+    fn pictures_given(&mut self, number: u64, pictures: Vec<Given>, _tx: &mut Tx) {
+        let names = pictures.iter().map(|one| match one {
+            Given::Png(bytes) => format!("{} bytes", bytes.len()),
+            Given::File(path) => path.display().to_string(),
+        });
+        self.given.as_mut().unwrap().push((number, names.collect::<Vec<_>>().join(" ")));
     }
     fn request(&mut self, number: u64, method: &str, path: &str, body: &str, tx: &mut Tx) {
         assert_eq!((method, body), ("GET", ""));
@@ -82,7 +95,7 @@ impl Person {
     }
 
     fn with(text: &str, dark: bool) -> Self {
-        let app = App::new(AppSpec::new("test", (800.0, 600.0), || Ui { field: Field::new("note", "", markdown::style), changes: 0, links: Vec::new(), focus: Vec::new(), asked: Vec::new(), answer: None, sends: false, sent: Vec::new(), is_low: false }, page)).on_ime(field::ime::<Ui>);
+        let app = App::new(AppSpec::new("test", (800.0, 600.0), || Ui { field: Field::new("note", "", markdown::style), changes: 0, links: Vec::new(), focus: Vec::new(), asked: Vec::new(), answer: None, sends: false, sent: Vec::new(), is_low: false, given: None }, page)).on_ime(field::ime::<Ui>);
         let mut window = HeadlessStepper::new(app, HeadlessStepperConfig { size: Some((800.0, 600.0)), scale: 2.0, dark, ..Default::default() }).unwrap();
         window.state_mut().field = Field::new("note", text, markdown::style);
         window.step_frame().unwrap();
@@ -669,6 +682,81 @@ fn the_app_can_take_enter_and_what_was_sent_does_not_come_back() {
     assert!(!person.has_list());
     person.key("enter");
     assert_eq!(person.window.state_mut().sent.last().unwrap(), "@にb");
+}
+
+fn person_with_pictures(text: &str) -> Person {
+    let mut person = Person::new(text);
+    person.window.state_mut().given = Some(Vec::new());
+    person.window.step_frames(2).unwrap();
+    person
+}
+
+impl Person {
+    fn copy(&mut self, content: ClipboardContent) {
+        self.window.update(|_, tx| tx.copy_rich(content));
+        self.window.step_frame().unwrap();
+    }
+
+    fn write_given(&mut self, at: usize, text: Option<&str>) {
+        self.window.update(|ui, tx| given::write_given(ui, ui.given.as_ref().unwrap()[at].0, text, tx));
+        self.window.step_frame().unwrap();
+    }
+
+    fn names(&mut self) -> Vec<String> {
+        self.window.state_mut().given.iter().flatten().map(|(_, names)| names.clone()).collect()
+    }
+}
+
+#[test]
+fn a_picture_that_is_pasted_is_written_where_it_was() {
+    let mut person = person_with_pictures("one two");
+    let png = include_bytes!("../../tests/previews/dot.png");
+    let image = || ClipboardImage::from_png(&png[..]).unwrap();
+    person.copy(ClipboardContent::default().with_image(image()));
+    person.key("right");
+    person.key("shift+right");
+    person.key("cmd+v");
+    assert_eq!(person.names(), [format!("{} bytes", png.len())]);
+    person.write("X");
+    person.key("cmd+v");
+    person.write("Y");
+    person.write_given(1, Some("![2]()"));
+    person.write_given(0, Some("![1]()"));
+    assert_eq!(person.note(), ("o![1]()X![2]()Ye two".into(), 15, 15));
+    person.key("cmd+z");
+    assert_eq!(person.note().0, "oX![2]()Ye two");
+    // A file comes with its name, and a text of Office with a picture of it.
+    person.copy(ClipboardContent::new("a.png").with_files(["/x/a.PNG".into(), "/x/b.txt".into()]));
+    person.key("cmd+v");
+    assert_eq!(person.names()[2..], ["/x/a.PNG"]);
+    person.copy(ClipboardContent::new("words").with_html("<b>words</b>").with_image(image()));
+    person.key("cmd+v");
+    assert_eq!(person.note().0, "oX![2]()Ywordse two");
+    // What is not kept writes nothing, nor what comes after the message was sent.
+    let changes = person.window.state_mut().changes;
+    person.write_given(2, None);
+    person.copy(ClipboardContent::default().with_image(image()));
+    person.key("cmd+v");
+    person.window.update(|ui, tx| ui.field.open("new", tx));
+    person.key("cmd+v");
+    person.write_given(3, Some("late"));
+    assert_eq!((person.note().0.as_str(), person.window.state_mut().changes), ("new", changes));
+    person.window.state_mut().given = None;
+    person.key("cmd+v");
+    assert_eq!(person.note().0, "new");
+}
+
+#[test]
+fn a_file_that_is_dropped_is_written_where_it_falls() {
+    let mut person = person_with_pictures("one two\nthree");
+    let middle = person.middle_of(1);
+    for name in ["/x/a.txt", "/x/b.jpg"] {
+        person.window.runtime_mut().drop_files(vec![name.into()], Some((22.0, middle)));
+        person.window.step_frames(3).unwrap();
+    }
+    assert_eq!(person.names(), ["/x/b.jpg"]);
+    person.write_given(0, Some("![]()"));
+    assert_eq!(person.note(), ("one two\n![]()three".into(), 13, 13));
 }
 
 #[test]

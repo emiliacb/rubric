@@ -6,6 +6,7 @@ use std::rc::Rc;
 use rune::text::TextHighlight;
 use rune::{Cx, Drag, El, GrowthSpec, Ime, InlineAlign, InlineBox, Key, KeyEvent, Mods, Phase, ScrollSpec, Span, SurfaceFit, TextDecoration, TextHit, TextStyle, Tx};
 
+use crate::given::{self, Given};
 use crate::note::{Link, Look, Note, Unit, styles};
 use crate::options::{self, Options};
 use crate::style::{Colors, Sign, Style, Styler, Theme};
@@ -28,7 +29,7 @@ pub struct Field {
     pub picture: Pictures,
     pub(crate) options: Options,
     /// The name of its element.
-    key: &'static str,
+    pub(crate) key: &'static str,
     /// The names of the styles that the core gives, and what draws each one.
     styles: Vec<String>,
     styler: Styler,
@@ -79,6 +80,12 @@ pub trait HasField: 'static {
     }
     /// A link was pressed: its address, or the words between "[[" and "]]".
     fn link_pressed(&mut self, _link: &str, _tx: &mut Tx) {}
+    /// Whether pictures that are pasted or dropped are for the app.
+    fn takes_pictures(&self) -> bool {
+        false
+    }
+    /// Pictures were pasted or dropped. The app says what is written for them, as "![](photo.png)", with `given::write_given` and the same number.
+    fn pictures_given(&mut self, _number: u64, _pictures: Vec<Given>, _tx: &mut Tx) {}
     /// A plugin is asked. The app gives what it answers with `options::answered` and the same number.
     fn request(&mut self, _number: u64, _method: &str, _path: &str, _body: &str, _tx: &mut Tx) {}
 }
@@ -194,7 +201,7 @@ impl Field {
     }
 
     /// The byte of the note where a letter that is seen is.
-    fn byte_of(&self, id: &str, at: usize) -> Option<usize> {
+    pub(crate) fn byte_of(&self, id: &str, at: usize) -> Option<usize> {
         // A cell of a table has also where it starts.
         let (id, start) = id.split_once(':').unwrap_or((id, "0"));
         let (id, start) = (id.parse::<u64>().ok()?, start.parse::<usize>().ok()?);
@@ -218,7 +225,7 @@ impl Field {
     }
 
     /// The byte, or the end of its line on that side if only marks that hide are left there. What is selected inside of one line stays as it is, so that a bold word is selected without its marks.
-    fn past(&self, byte: usize, other: usize) -> usize {
+    pub(crate) fn past(&self, byte: usize, other: usize) -> usize {
         let (line, at) = self.note.place_of(byte);
         if byte != other && line == self.note.place_of(other).0 {
             return byte;
@@ -365,15 +372,7 @@ fn press<S: HasField>(field: &mut Field, event: &KeyEvent, tx: &mut Tx) -> bool 
             field.note.erase(Unit::Letter, false);
         }
         Key::Command('v') => {
-            tx.read_clipboard(|state: &mut S, clipboard, tx| {
-                if !clipboard.text().is_empty() {
-                    edit(state, tx, |field, tx| {
-                        field.note.insert(clipboard.text());
-                        field.changed(tx);
-                        true
-                    });
-                }
-            });
+            tx.read_clipboard(given::pasted::<S>);
             return true;
         }
         _ => return false,
@@ -731,5 +730,7 @@ pub fn view<S: HasField>(state: &S, cx: &mut Cx<S>) -> El {
         })
         .on_key(pressed::<S>)
         .on_drag(dragged::<S>)
+        .on_drop_files(|state: &mut S, paths, tx| given::dropped(paths, state, tx))
+        .accepts_files(given::is_picture)
         .child(rune::col().w_full().child(rows).children(hint))
 }
