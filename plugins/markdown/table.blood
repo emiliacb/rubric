@@ -1,0 +1,70 @@
+/// The cells of a table, which has "|" between them and a rule after its first line.
+namespace markdown
+
+@derive(Copy) priv struct Cell { from: u64, to: u64 }
+
+/// The cells of a line whose words start at `from`. The "|" at its two ends can be left out.
+priv fn cells(line: [u8], from: u64) -> Vec<Cell> {
+    let out: Vec<Cell> = []
+    let at = if from < line.len() && line[from] == '|' { from + 1 } else { from }
+    let start = at
+    while at < line.len() {
+        if line[at] == '|' {
+            out.push(Cell { from: start, to: at })
+            start = at + 1
+        }
+        at += if line[at] == '\\' { 2 } else { 1 }
+    }
+    if out.is_empty() || after_blanks(line, start) < line.len() { out.push(Cell { from: start, to: line.len() }) }
+    out
+}
+
+/// How many cells the line below the first one of a table has, like "|---|:-:|", or 0 if it is not one.
+priv fn cells_of_rule(line: [u8]) -> u64 {
+    let has_bar = false
+    for c in line {
+        if !(c is '-' | '|' | ':' | ' ' | '\t') { return 0 }
+        if c == '|' { has_bar = true }
+    }
+    if !has_bar { return 0 }
+    let all = cells(line, after_blanks(line, 0))
+    for cell in all {
+        let at = after_blanks(line, cell.from)
+        if at < cell.to && line[at] == ':' { at += 1 }
+        let dashes = at
+        while at < cell.to && line[at] == '-' { at += 1 }
+        if at == dashes { return 0 }
+        if at < cell.to && line[at] == ':' { at += 1 }
+        while at < cell.to && is_blank(line[at]) { at += 1 }
+        if at < cell.to { return 0 }
+    }
+    all.len()
+}
+
+/// Each "|" is a part with the blanks beside it, so that all the lines have the same parts. A cell with only blanks keeps them.
+priv fn row(text: str, is_rule: bool, mut out: Vec<rubric.Range>, mut links: Vec<rubric.Link>) {
+    let line: [u8] = text
+    let end: u64 = 0
+    for cell in cells(line, after_blanks(line, 0)) {
+        let from = after_blanks(line, cell.from)
+        let to = cell.to
+        while to > from && is_blank(line[to - 1]) { to -= 1 }
+        if from >= to {
+            from = cell.from
+            to = cell.to
+        }
+        push_bar(line, end, from, mut out)
+        if is_rule {
+            out.push(line_mark(line, from, to))
+        } else {
+            out.push(rubric.Range { from, to, style: CELL })
+            inline(text, from, to, mut out, mut links)
+        }
+        end = to
+    }
+    push_bar(line, end, line.len(), mut out)
+}
+
+priv fn push_bar(line: [u8], from: u64, to: u64, mut out: Vec<rubric.Range>) {
+    if from < to { out.push(rubric.Range { style: BAR, ..line_mark(line, from, to) }) }
+}

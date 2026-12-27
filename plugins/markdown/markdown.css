@@ -35,6 +35,14 @@
 
 .rubric .rule.blank { background: linear-gradient(var(--rubric-line), var(--rubric-line)) center / 100% 1px no-repeat; }
 
+/* While its marks hide, each line is a row and each "|" the space between two cells, so the browser gives a column the same width in all of them. */
+.rubric .header { font-weight: 650; }
+.rubric .bar { color: var(--rubric-quiet); }
+.rubric .table:has(> .bar.hidden) { display: table-row; overflow-wrap: break-word; }
+.rubric .table .bar.hidden { display: table-cell; min-width: 1.2em; max-width: 1.2em; overflow: hidden; white-space: nowrap; color: transparent; }
+.rubric .table .bar.hidden:first-child { min-width: 0; max-width: 0; }
+.rubric .table.rule .mark.hidden { display: inline; font-size: 0; line-height: 0; }
+
 /* A bullet and a box are drawn over the letters that they stand for, in a place of the same width, so nothing moves when these are seen. */
 .rubric :is(.bullet, .task) { display: inline-block; width: 0.7em; text-align: center; white-space: pre; }
 .rubric .task { width: 1.25em; }

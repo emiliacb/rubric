@@ -133,16 +133,32 @@ test "enter goes on with a list, and ends it" {
 test "a link says where it leads" {
     let cases = [
         ("[a](b) c", "b"), ("[a *b*](/c(d) \"e\")", "/c(d)"), ("[a](<b c> 'd')", "b c"), ("[a]( b\\)c )", "b\\)c"), ("[a]()", ""), ("[a](<>)", ""),
-        ("[[a b]]", "a b"), ("[[a|c]]", "a"), ("[[|c]]", "|c"), ("<https://a.b/c>", "https://a.b/c"), ("www.a.b.", "www.a.b"), ("![a](b.png)", "b.png"),
+        ("[[a b]]", "a b"), ("[[a|c]]", "a"), ("[[a\\|c]]", "a"), ("[[|c]]", "|c"), ("<https://a.b/c>", "https://a.b/c"), ("www.a.b.", "www.a.b"), ("![a](b.png)", "b.png"),
         ("[![a](b)](c)", "b"), ("- [ ] [a](b)", "b"), ("# [[a]]", "a"), ("**[a](b)**", "b"),
     ]
     for (text, target) in cases {
-        let links = find(text, 0).links
+        let links = find(text, 0, "").links
         assert links.len() > 0
         assert text[links[0].target_from..links[0].target_to] == target
     }
-    for text in ["a [b] (c)", "`[a](b)`", "[](c)", "\\[a](b)"] { assert find(text, 0).links.is_empty() }
-    assert find("[a](b)", next("```", 0)).links.is_empty()
+    for text in ["a [b] (c)", "`[a](b)`", "[](c)", "\\[a](b)"] { assert find(text, 0, "").links.is_empty() }
+    assert find("[a](b)", next("```", 0), "").links.is_empty()
+}
+
+test "tables" {
+    let rule = "rule+table: <|><--><|><--><|>"
+    assert wrong([
+        ("a|b\n-|-", "table+header: {cell a}<|>{cell b}\nrule+table: <-><|><->"),
+        ("| a | *b* |\n|--|--|\n| | `c` |", "table+header: <| >{cell a}< | ><*>{italic+cell b}<*>< |>\n$rule\ntable: <|>{cell  }<| ><`>{code+cell c}<`>< |>"),
+        ("  | a |b| \n|--|--|\nc", "table+header: <  | >{cell a}< |>{cell b}<| >\n$rule\ntable: {cell c}"),
+        ("|a|b|\n|--|--|\n|c\\|d|[[e\\|f]]|g|", "table+header: <|>{cell a}<|>{cell b}<|>\n$rule\ntable: <|>{cell c}<\\>{cell |d}<|><[[e\\|>{link+cell f}<]]><|>{cell g}<|>"),
+        ("|a|b|\n|--|--|\n\n|c|d|", "table+header: <|>{cell a}<|>{cell b}<|>\n$rule\n\n|c|d|"),
+        ("|a|b|\n|--|--|\n# c\n|d", "table+header: <|>{cell a}<|>{cell b}<|>\n$rule\nheading-1: <# >c\n|d"),
+        ("|a|b|\n|--|", "|a|b|\n|--|"), ("|a|\n|--|--|", "|a|\n|--|--|"), ("|a|b|\n|--|x|", "|a|b|\n|--|x|"), ("a\n---", "a\n---"), ("\n|--|", "\n|--|"),
+        ("```\n|a|\n|-|", "fence: <```>\nfence: |a|\nfence: |-|"),
+    ]) == ""
+    assert seen("x\n|a|\n|-|\n|b|\n\ny", 3, 3) == "x\ntable+header: {bar |}{cell a}{bar |}\nrule+table: {bar |}{mark -}{bar |}\ntable: {bar |}{cell b}{bar |}\n\ny"
+    for text in ["|a|b|\n|:-:|--:|", "|a|b|\n| :--- | - |  "] { assert seen(text, ALONE, 0).contains("rule+table") }
 }
 
 test "a quote in code is not a quote" {
@@ -221,6 +237,6 @@ test "random lines never break it" (seed: u64) {
         for _ in 0..r.below(30) { text.push(parts[r.below(parts.len())]) }
         let at = r.below(text.len() + 1)
         assert seen(text, at, at).len() >= text.len()
-        for link in find(text, 0).links { assert text[link.from..link.to].contains(text[link.target_from..link.target_to]) }
+        for link in find(text, 0, "").links { assert text[link.from..link.to].contains(text[link.target_from..link.target_to]) }
     }
 }
