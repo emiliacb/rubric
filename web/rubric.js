@@ -198,9 +198,10 @@ export class Editor {
     });
     on(root, "drop", (event) => this.#drop(event));
     on(root, "paste", (event) => {
-      // Office copies a text with a picture of it.
-      if (event.clipboardData.getData("text/plain") || !this.#give(event.clipboardData)) return;
-      event.preventDefault();
+      const { clipboardData } = event;
+      // Office copies a text with its styles and a picture of it. A file comes with its name as a text.
+      const isText = clipboardData.getData("text/plain") && clipboardData.getData("text/html");
+      if (!isText && this.#give(clipboardData)) event.preventDefault();
     });
     on(root, "compositionstart", () => {
       this.#recover();

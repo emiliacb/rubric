@@ -513,10 +513,11 @@ test("a hint is seen while there is no text", async () => {
 
 /** A note where each picture that is given waits in `given` until the test says what is written for it. */
 const startGiven = (text) => browser.value(`(window.given = [], window.changes = 0, start(${JSON.stringify(text)}, { onChange: () => changes++, onPictures: (pictures) => new Promise((write, fail) => given.push({ names: pictures.map(({ name }) => name), write, fail })) }))`);
-const paste = (files, text = "") => browser.value(`(() => {
+const paste = (files, text = "", html = "") => browser.value(`(() => {
   const clipboardData = new DataTransfer();
   for (const [name, type] of ${JSON.stringify(files)}) clipboardData.items.add(new File(["x"], name, { type }));
   if (${JSON.stringify(text)}) clipboardData.setData("text/plain", ${JSON.stringify(text)});
+  if (${JSON.stringify(html)}) clipboardData.setData("text/html", ${JSON.stringify(html)});
   return document.querySelector("#note").dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
 })()`);
 const given = () => browser.value("given.map(({ names }) => names.join(' '))");
@@ -566,8 +567,9 @@ test("what is not kept writes nothing, nor what comes after the message was sent
   expect((await note()).text).toBe("Qnew");
   expect(await browser.value("document.activeElement === other && (other.remove(), true)")).toBe(true);
   // A text that comes with a picture of it is the text.
-  expect(await paste([["a.png", "image/png"]], "words")).toBe(true);
+  expect(await paste([["a.png", "image/png"]], "words", "<b>words</b>")).toBe(true);
   expect(await given()).toHaveLength(5);
+  expect(await paste([["a.png", "image/png"]], "a.png")).toBe(false);
   await browser.value('start("ab")');
   expect(await paste([["a.png", "image/png"]])).toBe(true);
   browser.errors.length = 0;
