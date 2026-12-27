@@ -14,6 +14,7 @@ unsafe extern "C" {
     fn rubric_undo(note: u64, out: *mut u32, places: usize) -> u32;
     fn rubric_redo(note: u64, out: *mut u32, places: usize) -> u32;
     fn rubric_look(note: u64, first: u32, count: u32, from: u32, to: u32, out: *mut u32, room: usize) -> u32;
+    fn rubric_enter(note: u64, out: *mut u32, places: usize) -> u32;
     fn rubric_link(note: u64, at: u32, out: *mut u32, places: usize) -> u32;
     fn rubric_styles(out: *mut u8, room: usize) -> u32;
 }
@@ -134,6 +135,11 @@ impl Note {
 
     pub fn insert(&mut self, text: &str) {
         self.act(|core, out| unsafe { rubric_insert(core, text.as_ptr(), text.len(), out, 5) });
+    }
+
+    /// Does what the Enter key does.
+    pub fn enter(&mut self) {
+        self.act(|core, out| unsafe { rubric_enter(core, out, 5) });
     }
 
     pub fn replace(&mut self, from: usize, to: usize, text: &str) {

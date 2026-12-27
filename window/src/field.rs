@@ -227,7 +227,8 @@ fn press<S: HasField>(field: &mut Field, event: &KeyEvent, tx: &mut Tx) -> bool 
     let unit = if mods.cmd { Unit::Line } else if mods.alt { Unit::Word } else { Unit::Letter };
     match &event.key {
         Key::Text(text) if !mods.cmd && !mods.ctrl => field.note.insert(text),
-        Key::Enter => field.note.insert("\n"),
+        Key::Enter if mods.shift => field.note.insert("\n"),
+        Key::Enter => field.note.enter(),
         Key::Backspace => field.note.erase(unit, false),
         Key::Delete => field.note.erase(unit, true),
         Key::Left => field.note.move_by(unit, false, mods.shift),

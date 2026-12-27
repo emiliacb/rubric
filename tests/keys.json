@@ -45,5 +45,8 @@
   {"name":"down goes past the marks that hide at the end","do":[{"type":"x **b**"},{"key":"cmd+left"},{"key":"down"},{"type":"Z"}],"text":"x **b**Z","at":[8,8]},
   {"name":"up goes past the marks that hide at the start","do":[{"type":"**b** x"},{"key":"up"},{"type":"Z"}],"text":"Z**b** x","at":[1,1]},
   {"name":"a longer line goes past the marks at the end of the one above","do":[{"type":"x **b**\na long line"},{"key":"up"},{"type":"Z"}],"text":"x **b**Z\na long line","at":[8,8]},
-  {"name":"the start of a line goes past the marks at the start of the one above","do":[{"type":"**b** x\ny"},{"key":"cmd+left"},{"key":"up"},{"type":"Z"}],"text":"Z**b** x\ny","at":[1,1]}
+  {"name":"the start of a line goes past the marks at the start of the one above","do":[{"type":"**b** x\ny"},{"key":"cmd+left"},{"key":"up"},{"type":"Z"}],"text":"Z**b** x\ny","at":[1,1]},
+  {"name":"enter goes on with a list and ends it","do":[{"type":"- [x] one"},{"key":"enter"},{"type":"two"},{"key":"enter"},{"key":"enter"},{"type":"end"}],"text":"- [x] one\n- [ ] two\nend","at":[23,23]},
+  {"name":"a new item is undone whole","do":[{"type":"9. one"},{"key":"enter"},{"key":"cmd+z"},{"key":"cmd+shift+z"},{"type":"x"}],"text":"9. one\n10. x","at":[12,12]},
+  {"name":"shift and enter only break the line","do":[{"type":"- one"},{"key":"shift+enter"},{"type":"two"}],"text":"- one\ntwo","at":[9,9]}
 ]

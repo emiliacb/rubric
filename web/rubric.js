@@ -448,8 +448,9 @@ export class Editor {
     if (type === "historyUndo") this.#draw(note.undo());
     else if (type === "historyRedo") this.#draw(note.redo());
     else if (type.startsWith("delete")) this.#draw(note.erase(/Line/.test(type) ? LINE : /Word/.test(type) ? WORD : LETTER, type.endsWith("Forward")));
+    else if (type === "insertParagraph") this.#draw(note.enter());
     else {
-      const text = /^insert(Paragraph|LineBreak)$/.test(type) ? "\n" : event.data ?? event.dataTransfer?.getData("text/plain");
+      const text = type === "insertLineBreak" ? "\n" : event.data ?? event.dataTransfer?.getData("text/plain");
       if (type.startsWith("insert") && text) this.#draw(note.insert(text));
     }
   }
@@ -466,6 +467,11 @@ export class Editor {
     if (command && !altKey && (letter === "z" || letter === "y" && !isMac)) {
       event.preventDefault();
       this.#draw(shiftKey || letter === "y" ? note.redo() : note.undo());
+    } else if (key === "Enter" && shiftKey && event.keyCode !== 229) {
+      // Safari says the same of it as of Enter alone. A key that ends what is composed is 229.
+      event.preventDefault();
+      this.#take();
+      this.#draw(note.insert("\n"));
     } else if (command && letter === "a") {
       // A browser leaves out the marks that hide at the two ends.
       event.preventDefault();
