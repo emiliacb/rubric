@@ -56,9 +56,9 @@ export class Note {
   /** The text with its line breaks as they were. */
   get text() {
     return this.lines.map(({ text, end }, i) => {
-      // An edit can leave together two that would be read as one.
-      const isHalf = end === "\r" && this.lines[i + 1].text === "" && this.lines[i + 1].end === "\n";
-      return text + (isHalf ? "\n" : end);
+      // An edit can leave together two that would be read as one, so the second one is written whole.
+      const isHalf = end === "\n" && text === "" && this.lines[i - 1]?.end === "\r";
+      return text + (isHalf ? "\r\n" : end);
     }).join("");
   }
 

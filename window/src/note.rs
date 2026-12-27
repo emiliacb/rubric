@@ -83,9 +83,9 @@ impl Note {
         let mut text = String::new();
         for (index, line) in self.lines.iter().enumerate() {
             text += &line.text;
-            // An edit can leave together two that would be read as one.
-            let is_half = line.end == "\r" && self.lines[index + 1].text.is_empty() && self.lines[index + 1].end == "\n";
-            text += if is_half { "\n" } else { line.end };
+            // An edit can leave together two that would be read as one, so the second one is written whole.
+            let is_half = line.end == "\n" && line.text.is_empty() && index > 0 && self.lines[index - 1].end == "\r";
+            text += if is_half { "\r\n" } else { line.end };
         }
         text
     }
@@ -274,6 +274,27 @@ fn read(core: u64, from: usize, size: usize) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_left_after_any_edit_has_the_same_lines_when_it_is_opened_again() {
+        let mut note = Note::new("a\r\rb\n");
+        note.replace(3, 4, "");
+        assert_eq!(note.text(), "a\r\r\r\n");
+        let mut seed = 7_usize;
+        let mut next = |limit: usize| {
+            seed = seed * 48271 % 2147483647;
+            seed % limit
+        };
+        let all = ["a", "\r", "\n", "\r\n", "", "\r\r", "\n\n"];
+        let texts = |note: &Note| note.lines.iter().map(|line| line.text.clone()).collect::<Vec<_>>();
+        for _ in 0..3000 {
+            let size = note.byte_of(note.lines.len(), 0) - 1;
+            let from = next(size + 1);
+            let to = size.min(from + next(4));
+            note.replace(from, to, if size > 40 { "" } else { all[next(all.len())] });
+            assert_eq!(texts(&Note::new(&note.text())), texts(&note), "{:?}", note.text());
+        }
+    }
 
     #[test]
     fn a_core_that_breaks_loses_the_edit_that_broke_it_and_nothing_else() {

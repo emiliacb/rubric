@@ -371,6 +371,23 @@ fn the_line_breaks_that_are_not_touched_keep_their_bytes() {
 }
 
 #[test]
+fn the_rows_of_a_table_that_start_with_no_pipe_have_the_same_columns() {
+    let text = "|one|two|\n|--|--|\na longer cell|b\n|c|d|\n\nAfter";
+    let mut person = Person::new("");
+    person.window.state_mut().field = Field::new("note", text, markdown::style);
+    person.window.update(|_, tx| tx.blur());
+    person.picture("window-table-pipes.png");
+    for (y, word) in [(33.0, "two"), (87.0, "b\n"), (114.0, "d|")] {
+        person.window.state_mut().field.note.select(0, 0);
+        person.window.update(|_, tx| tx.blur());
+        person.window.step_frames(3).unwrap();
+        person.press_at(147.0, y, 1);
+        let at = person.note().2;
+        assert!(text[at..].starts_with(word), "{word}: {at}");
+    }
+}
+
+#[test]
 fn a_table_has_its_columns_in_line() {
     let text = "| Name | What it does |\n|------|:-:|\n| **A longer name** | `code` and a [link](https://a.b) |\n| | A very long text that has to fold because it does not fit in what is left of the line, with *italics* too |\n| x | y |\n\nAfter";
     let mut person = Person::new("");
