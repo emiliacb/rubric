@@ -1,4 +1,5 @@
 //! The editor in a window drawn with Rune.
+pub mod cards;
 pub mod field;
 pub mod given;
 #[path = "../../plugins/markdown/markdown.rs"]

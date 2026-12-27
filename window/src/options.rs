@@ -2,11 +2,12 @@
 use rune::rune_json::{Value, parse_owned};
 use rune::{Align, Cx, El, Key, KeyEvent, ScrollSpec, Side, TextStyle, Tx};
 
+use crate::cards;
 use crate::field::{Field, HasField, edit};
 use crate::note::{Manifest, Note};
 
 /// Seconds.
-const WAIT: f64 = 5.0;
+pub(crate) const WAIT: f64 = 5.0;
 
 #[derive(Default)]
 pub struct Options {
@@ -29,22 +30,23 @@ struct Choice {
 
 /// Adds a plugin by its manifest, in JSON, or says why it cannot be used.
 pub fn add_plugin(field: &mut Field, manifest: &str) -> Result<(), String> {
-    let wrong = |_| "the manifest is not as a plugin needs it".to_string();
-    let texts = parse_owned(manifest).ok().and_then(|manifest| texts_of(&manifest)).ok_or(()).map_err(wrong)?;
-    field.options.plugins.push(Manifest::new(&texts)?);
+    let of = |space| parse_owned(manifest).ok().and_then(|manifest| texts_of(&manifest, space)).ok_or("the manifest is not as a plugin needs it");
+    let (options, cards) = (Manifest::new(&of("complete")?)?, Manifest::new(&of("card")?)?);
+    field.options.plugins.push(options);
+    field.cards.plugins.push(cards);
     Ok(())
 }
 
-/// The name, the address, and what starts, what ends and the route of each thing that it completes.
-fn texts_of(manifest: &Value) -> Option<Vec<String>> {
+/// The name, the address, and what starts, what ends and the route of each thing of a space.
+fn texts_of(manifest: &Value, space: &str) -> Option<Vec<String>> {
     let mut texts = vec![text(manifest, "name")?, text(manifest, "address")?];
-    for one in manifest.get("complete").map_or(Some(&[][..]), Value::as_array)? {
+    for one in manifest.get(space).map_or(Some(&[][..]), Value::as_array)? {
         texts.extend([text(one, "starts")?, text_or(one, "ends", "")?, text(one, "route")?]);
     }
     Some(texts)
 }
 
-fn text(value: &Value, name: &str) -> Option<String> {
+pub(crate) fn text(value: &Value, name: &str) -> Option<String> {
     value.get(name)?.as_str().map(str::to_string)
 }
 
@@ -66,6 +68,9 @@ fn choices_of(answer: &str) -> Option<Vec<Choice>> {
 
 /// The app calls it with what a plugin answered to the question of that number, or with nothing if it failed. It can be inside of `HasField::request`.
 pub fn answered<S: HasField>(state: &mut S, number: u64, answer: Option<&str>, tx: &mut Tx) {
+    if number >= cards::FIRST {
+        return cards::answered(state, number, answer, tx);
+    }
     let options = &mut state.field_mut().options;
     if number != options.number || options.asked.is_none() || options.is_shut {
         return;

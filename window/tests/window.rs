@@ -591,6 +591,85 @@ fn an_app_can_answer_at_once() {
     assert!(!person.has_list());
 }
 
+const CARDS: &str = r#"{ "name": "cards", "address": "/cards", "card": [{ "starts": "[[", "route": "GET /note?of=" }, { "starts": "https://", "route": "GET /page?of=" }] }"#;
+
+fn person_with_cards(text: &str) -> Person {
+    let mut person = Person::new(text);
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/previews/");
+    let cache = ImageCache::new(Arc::new(|| {}));
+    person.window.update(|ui, tx| {
+        options::add_plugin(&mut ui.field, CARDS).unwrap();
+        ui.field.picture = Box::new(move |address| {
+            let image = cache.load(std::fs::read(format!("{folder}{address}")).ok()?);
+            image.wait().ok()?;
+            Some(Picture { image, size: None })
+        });
+        tx.blur();
+    });
+    person.window.step_frames(2).unwrap();
+    person
+}
+
+impl Person {
+    fn paths(&mut self) -> Vec<String> {
+        self.window.state_mut().asked.iter().map(|(_, path)| path.clone()).collect()
+    }
+
+    fn has_card(&mut self, path: &str) -> bool {
+        self.window.runtime_mut().find(&format!("card {path}")).is_some()
+    }
+}
+
+#[test]
+fn a_link_that_is_alone_in_its_line_has_a_card_below_it() {
+    let text = "[[a b]]\nand [[c]]\n  https://x.org/é  \n[[none]]\n[[bad]]\n![p](https://x.org/1.png)\nend";
+    let mut person = person_with_cards(text);
+    assert_eq!(person.paths(), ["/cards/note?of=a%20b", "/cards/page?of=https%3A%2F%2Fx.org%2F%C3%A9", "/cards/note?of=none", "/cards/note?of=bad"]);
+    let before: Vec<_> = (0..7).map(|line| person.middle_of(line)).collect();
+    // The middle of a line is the one of its words and its card.
+    assert!((before[3] - before[2] - 27.0 - 122.0).abs() < 2.0, "{before:?}");
+    person.answer(0, Some(r#"{ "title": "How to grow tomatoes", "text": "From the seed to the plate: what to do each month, how much water they need, and why the leaves turn yellow when the summer ends.", "picture": "16-9.png" }"#));
+    person.answer(1, Some(r#"{ "title": "A video of a garden with a title that is so long that it does not fit in one line of the card", "text": 7, "picture": "9-16.png", "isVideo": true }"#));
+    person.answer(3, Some(r#"{ "text": "no title" }"#));
+    assert_eq!((0..7).map(|line| person.middle_of(line)).collect::<Vec<_>>(), before);
+    person.picture("window-cards.png");
+    person.answer(2, Some("null"));
+    assert!(!person.has_card("/cards/note?of=none") && person.has_card("/cards/note?of=bad"));
+    assert!((before[6] - person.middle_of(6) - 122.0).abs() < 2.0);
+    // A press on one is a press on its link, and the cursor stays where it is.
+    let (x, y) = person.window.runtime_mut().find("card /cards/note?of=a%20b").unwrap();
+    person.press_at(x, y, 1);
+    assert_eq!((person.window.state_mut().links.clone(), person.note().2), (vec!["a b".to_string()], 0));
+    person.window.update(|ui, _| ui.field.shows_marks = true);
+    person.window.step_frame().unwrap();
+    assert!(!person.has_card("/cards/note?of=a%20b"));
+    person.window.update(|ui, _| ui.field.shows_marks = false);
+    person.window.step_frames(2).unwrap();
+    assert!(person.has_card("/cards/note?of=a%20b"));
+    assert_eq!((person.paths().len(), person.note().0), (4, text.into()));
+}
+
+#[test]
+fn the_keys_go_past_a_card_and_an_address_is_not_asked_while_it_is_written() {
+    let mut person = person_with_cards("[[a]]\nb");
+    person.window.update(|_, tx| tx.focus("note", false));
+    person.answer(0, Some(r#"{ "title": "A" }"#));
+    for (key, head) in [("right", 1), ("down", 7), ("up", 5), ("shift+down", 7), ("cmd+down", 7)] {
+        person.key(key);
+        assert_eq!(person.note().2, head, "{key}");
+    }
+    person.write("\nhttps://x.org/ab");
+    person.window.step_frame().unwrap();
+    assert_eq!(person.paths().len(), 1);
+    person.key("up");
+    person.window.step_frames(2).unwrap();
+    assert_eq!(person.paths()[1..], ["/cards/page?of=https%3A%2F%2Fx.org%2Fab"]);
+    // One that comes too late is as one that failed.
+    person.window.step_frames(6 * 60).unwrap();
+    person.answer(1, Some("null"));
+    assert!(person.has_card("/cards/page?of=https%3A%2F%2Fx.org%2Fab"));
+}
+
 /// A field as the one of a message: it grows up to four lines, and Enter sends.
 fn person_with_message() -> Person {
     let mut person = person_with_links("");

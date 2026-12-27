@@ -21,6 +21,7 @@ unsafe extern "C" {
     fn rubric_styles(out: *mut u8, room: usize) -> u32;
     fn rubric_check(manifest: *const u8, size: usize, out: *mut u8, room: usize) -> u32;
     fn rubric_question(note: u64, manifest: *const u8, size: usize, out: *mut u8, room: usize) -> u32;
+    fn rubric_card(note: u64, at: u32, manifest: *const u8, size: usize, out: *mut u8, room: usize) -> u32;
     fn rubric_options(answer: *const u8, size: usize) -> u32;
     fn rubric_choose(note: u64, manifest: *const u8, length: usize, chosen: *const u8, size: usize, out: *mut u32, places: usize) -> u32;
 }
@@ -204,15 +205,12 @@ impl Note {
 
     /// The path that a plugin is asked where the cursor is.
     pub fn question(&self, plugin: &Manifest) -> Option<String> {
-        let mut path = vec![0; 1000];
-        loop {
-            let size = unsafe { rubric_question(self.core, plugin.0.as_ptr(), plugin.0.len(), path.as_mut_ptr(), path.len()) } as usize;
-            let fits = size <= path.len();
-            path.resize(size, 0);
-            if fits {
-                return String::from_utf8(path).ok().filter(|path| !path.is_empty());
-            }
-        }
+        path_of(|out, room| unsafe { rubric_question(self.core, plugin.0.as_ptr(), plugin.0.len(), out, room) })
+    }
+
+    /// The path that the plugin is asked for the card of the link that a byte touches.
+    pub fn card_path(&self, plugin: &Manifest, byte: usize) -> Option<String> {
+        path_of(|out, room| unsafe { rubric_card(self.core, byte as u32, plugin.0.as_ptr(), plugin.0.len(), out, room) })
     }
 
     /// How many options of an answer are shown, from the title, the text and what is written of each one. Nothing if any of them is wrong.
@@ -344,6 +342,19 @@ fn read(core: u64, from: usize, size: usize) -> Option<Vec<u8>> {
     let mut bytes = vec![0; size];
     let code = unsafe { rubric_read(core, from as u32, bytes.as_mut_ptr(), size) };
     (code == DONE).then_some(bytes)
+}
+
+/// Asks for a path until it fits.
+fn path_of(ask: impl Fn(*mut u8, usize) -> u32) -> Option<String> {
+    let mut path = vec![0; 1000];
+    loop {
+        let size = ask(path.as_mut_ptr(), path.len()) as usize;
+        let fits = size <= path.len();
+        path.resize(size, 0);
+        if fits {
+            return String::from_utf8(path).ok().filter(|path| !path.is_empty());
+        }
+    }
 }
 
 #[cfg(test)]

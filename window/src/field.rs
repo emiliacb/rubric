@@ -6,6 +6,7 @@ use std::rc::Rc;
 use rune::text::TextHighlight;
 use rune::{Cx, Drag, El, GrowthSpec, Ime, InlineAlign, InlineBox, Key, KeyEvent, Mods, Phase, ScrollSpec, Span, SurfaceFit, TextDecoration, TextHit, TextStyle, Tx};
 
+use crate::cards::{self, Cards};
 use crate::given::{self, Given};
 use crate::note::{Link, Look, Note, Unit, styles};
 use crate::options::{self, Options};
@@ -28,6 +29,7 @@ pub struct Field {
     /// What is drawn for the address of a picture. It is seen as a link if there is none, or if it could not be read.
     pub picture: Pictures,
     pub(crate) options: Options,
+    pub(crate) cards: Cards,
     /// The name of its element.
     pub(crate) key: &'static str,
     /// The names of the styles that the core gives, and what draws each one.
@@ -44,7 +46,7 @@ pub struct Field {
     link: Option<Link>,
     before: Option<usize>,
     /// How much room the lines have.
-    width: f32,
+    pub(crate) width: f32,
     /// Where the cursor was drawn, in the window.
     pub(crate) cursor: [f32; 4],
     /// The side where the up and down keys go, while no other key is pressed.
@@ -121,7 +123,7 @@ pub fn replace<S: HasField>(state: &mut S, from: usize, to: usize, text: &str, t
 
 impl Field {
     pub fn new(key: &'static str, text: &str, styler: Styler) -> Self {
-        Self { note: Note::new(text), shows_marks: false, theme: Theme::default(), scroller: None, limit: None, hint: String::new(), picture: Box::new(|_| None), options: Options::default(), key, styles: styles(), styler, composed: String::new(), is_focused: false, held: None, pressed: 0, link: None, before: None, width: 0.0, cursor: [0.0; 4], column: None }
+        Self { note: Note::new(text), shows_marks: false, theme: Theme::default(), scroller: None, limit: None, hint: String::new(), picture: Box::new(|_| None), options: Options::default(), cards: Cards::default(), key, styles: styles(), styler, composed: String::new(), is_focused: false, held: None, pressed: 0, link: None, before: None, width: 0.0, cursor: [0.0; 4], column: None }
     }
 
     /// Another text, as when a message was sent: nothing of the one before can be undone.
@@ -138,7 +140,7 @@ impl Field {
         self.pieces(line, self.note.look(line, self.near()), self.note.place_of(self.note.head)).iter().filter(|piece| !piece.hides).map(|piece| piece.text).collect()
     }
 
-    fn near(&self) -> Option<(usize, usize)> {
+    pub(crate) fn near(&self) -> Option<(usize, usize)> {
         if self.shows_marks {
             return Some((0, u32::MAX as usize));
         }
@@ -250,6 +252,15 @@ impl Field {
         let mut style = Style::default();
         self.change(piece.style, &Colors::new(false), &mut style);
         style.is_gap && piece.hides
+    }
+
+    /// Whether a picture is written in the line, also if there is none to draw.
+    pub(crate) fn has_picture(&self, line: usize) -> bool {
+        self.note.look(line, None).parts.iter().any(|part| {
+            let mut style = Style::default();
+            self.change(part.style, &Colors::new(false), &mut style);
+            style.is_picture
+        })
     }
 
     /// In a table they are seen as links.
@@ -410,11 +421,12 @@ fn go_to_line<S: HasField>(field: &mut Field, down: bool, extend: bool, tx: &mut
     let x = field.column.unwrap_or(left);
     let step = field.theme.size / 2.0;
     let y = if down { top + height + step } else { top - step };
-    // The pictures below the words of a line have no words. If the first place is in them, the second is past them.
+    // The pictures and the card below the words of a line have no words of the text. If the first place is in them, the second is past them.
     let line = field.note.place_of(field.note.head).0;
     let with_pictures = if down { Some(line) } else { line.checked_sub(1) };
     let pictures = with_pictures.map_or(Vec::new(), |line| field.pictures(line, &field.note.look(line, field.near())));
     let height: f32 = pictures.iter().filter(|shown| !shown.is_away).map(|shown| field.draw_picture(&shown.picture).0[1]).sum();
+    let height = height + with_pictures.and_then(|line| field.card_below(line)).map_or(0.0, |_| cards::height(field));
     tx.text_at_in(field.key, x, y, true, move |state: &mut S, hit, _| {
         let found = hit.filter(|hit| (hit.rect()[1]..hit.rect()[1] + hit.rect()[3]).contains(&y));
         state.field_mut().before = found.and_then(|hit| state.field().byte_of(hit.key()?, hit.offset()));
@@ -704,7 +716,8 @@ fn line<S: HasField>(field: &Field, index: usize, places: &Places, colors: &Colo
         let across = rune::el().h(1.0).fill(colors.line).pin(Some(0.0), Some(height / 2.0), Some(0.0), None);
         return rune::col().w_full().child(line).child(across);
     }
-    if near.is_empty() { line } else { rune::col().w_full().child(line).children(near.iter().map(|shown| field.draw_picture(&shown.picture).1)) }
+    let card = field.card_below(index).map(|(path, words)| cards::draw::<S>(field, path, words, colors));
+    if near.is_empty() && card.is_none() { line } else { rune::col().w_full().child(line).children(near.iter().map(|shown| field.draw_picture(&shown.picture).1)).children(card) }
 }
 
 /// How wide a sign is, and what it draws.

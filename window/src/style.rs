@@ -13,6 +13,9 @@ pub struct Theme {
     pub padding: f32,
     /// The highest that a picture can be.
     pub picture_height: f32,
+    /// How high the card of a link is, and the widest that it can be.
+    pub card_height: f32,
+    pub card_width: f32,
     /// The colors when the system is light, and when it is dark.
     pub light: Colors,
     pub dark: Colors,
@@ -20,7 +23,7 @@ pub struct Theme {
 
 impl Default for Theme {
     fn default() -> Self {
-        Self { font: Family::Sans, size: 18.0, height: 1.5, padding: 20.0, picture_height: 480.0, light: Colors::new(false), dark: Colors::new(true) }
+        Self { font: Family::Sans, size: 18.0, height: 1.5, padding: 20.0, picture_height: 480.0, card_height: 112.0, card_width: 612.0, light: Colors::new(false), dark: Colors::new(true) }
     }
 }
 
