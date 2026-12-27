@@ -1,5 +1,6 @@
 /** What the plugins complete: it asks them for what is being written, and shows what they answer in a list beside the cursor. */
-const WAIT = 5000;
+import { ask } from "./ask.js";
+
 /** The colors that the program gave to the note, and the list has too. */
 const COLORS = ["accent", "back", "fill", "line", "quiet"].map((name) => `--rubric-${name}`);
 
@@ -52,7 +53,7 @@ export class Options {
   }
 
   add(manifest) {
-    this.#plugins.push(this.#note.manifestOf(manifest));
+    this.#plugins.push(manifest);
   }
 
   close() {
@@ -85,14 +86,9 @@ export class Options {
   async #ask(path) {
     const number = ++this.#number;
     let options = [];
-    let timer;
     try {
-      const late = new Promise((_, fail) => { timer = setTimeout(() => fail(new Error("it took too long")), WAIT); });
-      options = this.#note.optionsOf(await Promise.race([this.#request("GET", path, null), late]));
-    } catch (error) {
-      console.warn(`A plugin did not answer ${path}: ${error?.message}`);
-    }
-    clearTimeout(timer);
+      options = this.#note.optionsOf(await ask(this.#request, path));
+    } catch {}
     if (number !== this.#number) return;
     if (options.length) this.#show(options);
     else this.#hide();

@@ -28,9 +28,9 @@ What Markdown does not do: emphasis over several lines, a heading underlined wit
 
 | File | Size | With gzip |
 |---|---:|---:|
-| `rubric.js` | 23.4 KB | 8.9 KB |
-| `rubric.wasm` | 149.9 KB | 53.7 KB |
-| `rubric.css` | 6.4 KB | 2.1 KB |
+| `rubric.js` | 25.9 KB | 9.8 KB |
+| `rubric.wasm` | 152.8 KB | 54.5 KB |
+| `rubric.css` | 7.9 KB | 2.5 KB |
 
 A window needs the crate in `window/`. It builds the core by itself, with the `blood` that is in the `PATH`.
 
@@ -58,6 +58,8 @@ A press on a link calls `onLink` with its address as it is written, or with the 
 ```
 
 After `[[any wo`, `request("GET", "/links/find?q=any%20wo", null)` answers a promise of `[{ "title": "Any words", "text": "said beside it", "insert": "any-words" }]`. `insert` is what goes between the marks, or the title if it is not there. At most 100 options are seen. With no `ends`, as for `@`, the words end at a blank. What fails, or takes more than 5 seconds, shows no list. The list is `.rubric-options`, and takes the colors and the font of the note.
+
+A plugin gives cards too, with `"card": [{ "starts": "https://", "route": "GET /card?of=" }]`: a link that is alone in its line, and starts so or leads to an address that does, has one below it. `request("GET", "/links/card?of=https%3A%2F%2Fx.org", null)` answers `{ "title": "X", "text": "of X", "picture": "x.png", "isVideo": true }`, where only the title is needed, or `null` for no card. Its picture is what `picture("x.png")` says, and a press on it calls `onLink`, so nothing is loaded that the program did not say. It is asked once, and what fails shows only the address. The card is `.rubric-card`, with the parts `words`, `title`, `text`, `picture` and `play`.
 
 For a field as the one of a message: `onEnter` answers whether the program took the key, when it is pressed alone and nothing is being composed, `hint` is seen while there is no text, and `editor.open("")` puts another text, with nothing to undo. With `height: auto; max-height: 8lh` it grows from one line up to there, and then scrolls. While a list of options is seen, Enter is of the list. To compile `rubric.wasm` only once, give the same `WebAssembly.Module` to every field.
 

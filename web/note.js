@@ -185,9 +185,9 @@ export class Note {
     }
   }
 
-  /** What a manifest says, as `question` and `choose` take it. It throws why if it cannot be used. */
-  manifestOf({ name, address, complete = [] }) {
-    const manifest = fieldsOf([name, address, ...complete.flatMap(({ starts, ends = "", route }) => [starts, ends, route])]);
+  /** What a manifest says of one space, as `question`, `choose` and `cardPath` take it. It throws why if it cannot be used. */
+  manifestOf({ name, address }, space) {
+    const manifest = fieldsOf([name, address, ...space.flatMap(({ starts, ends = "", route }) => [starts, ends, route])]);
     let code;
     const why = this.#fill(200, (out) => { code = this.#with(manifest, (at, size) => this.#core.rubric_check(at, size, out, 200)); });
     if (code !== DONE) throw new Error(`The plugin ${name} cannot be added: ${decoder.decode(why.subarray(0, Math.max(code - 1, 0)))}`);
@@ -196,11 +196,20 @@ export class Note {
 
   /** The path that a plugin is asked where the cursor is, or nothing. */
   question(manifest) {
+    return this.#path((core, id, out, room) => this.#with(manifest, (at, size) => core.rubric_question(id, at, size, out, room)));
+  }
+
+  /** The path that a plugin is asked for the card of the link that a byte touches, or nothing. */
+  cardPath(manifest, byte) {
+    return this.#path((core, id, out, room) => this.#with(manifest, (at, size) => core.rubric_card(id, byte, at, size, out, room)));
+  }
+
+  #path(call) {
     try {
       let room = 1000;
       for (;;) {
         let size = 0;
-        const path = this.#fill(room, (out) => { size = this.#with(manifest, (at, length) => this.#core.rubric_question(this.#id, at, length, out, room)); });
+        const path = this.#fill(room, (out) => { size = call(this.#core, this.#id, out, room); });
         if (size <= room) return decoder.decode(path.subarray(0, size));
         room = size;
       }

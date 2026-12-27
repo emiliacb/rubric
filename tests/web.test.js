@@ -591,6 +591,69 @@ test("a file that is dropped is written where it falls, and never opens", async 
   expect((await note()).text).toBe("one![]() two");
 });
 
+const CARDS = { name: "cards", address: "/cards", card: [{ starts: "[[", route: "GET /note?of=" }, { starts: "https://", route: "GET /page?of=" }] };
+/** A note where each card waits in `asked` until the test answers it. */
+const startCards = async (text) => {
+  await browser.value(`(window.asked = [], start(${JSON.stringify(text)}, { picture: (address) => address.endsWith("no") ? null : "/tests/previews/" + address, request: (method, path) => new Promise((answer, fail) => asked.push({ said: [method, path], answer, fail })) }).then(() => { document.activeElement.blur(); editor.addPlugin(${JSON.stringify(CARDS)}); }))`);
+  await browser.value(FRAME);
+};
+/** Each card that is seen: its words, and what else it has. */
+const cards = () => browser.value('[...document.querySelectorAll(".rubric-card")].map(({ shadowRoot }) => [...shadowRoot.querySelectorAll("[part=title], [part=text]")].map((part) => part.textContent).concat([...shadowRoot.querySelectorAll("img, [part=play]")].map((part) => part.part.value)).join(", "))');
+const tops = () => browser.value('[...document.querySelectorAll("#note > div > div")].map((line) => line.getBoundingClientRect().top)');
+
+test("a link that is alone in its line has a card below it", async () => {
+  await startCards("[[a b]]\nand [[c]]\n  https://x.org/é  \n[[none]]\n[[bad]]\n![p](1-1.png)\n[x](https://y.org)\nend");
+  expect(await asked()).toEqual(["GET /cards/note?of=a%20b", "GET /cards/page?of=https%3A%2F%2Fx.org%2F%C3%A9", "GET /cards/note?of=none", "GET /cards/note?of=bad", "GET /cards/page?of=https%3A%2F%2Fy.org"]);
+  expect(await cards()).toEqual(["a b", "https://x.org/é", "none", "bad", "https://y.org"]);
+  const before = await tops();
+  await answer(0, { title: "A <b>\n note", text: "of words ".repeat(60), picture: "16-9.png" });
+  await answer(1, { title: "X", text: 7, picture: "no", isVideo: true });
+  await answer(3, { text: "no title" });
+  await browser.value("asked[4].fail(new Error('no'))");
+  await browser.value(FRAME);
+  expect(await tops()).toEqual(before);
+  await answer(2, null);
+  expect(await cards()).toEqual(["A <b>\n note, " + "of words ".repeat(60) + ", picture", "X, play", "bad", "https://y.org"]);
+  // The words of a card are not of the note, and the ones that are known are not asked again.
+  expect((await both())[0]).toBe((await note()).text);
+  await browser.value("editor.marks = true");
+  expect(await cards()).toEqual([]);
+  await browser.value("editor.marks = false");
+  expect((await cards()).length).toBe(4);
+  expect((await asked()).length).toBe(5);
+  expect(await browser.errors).toEqual([]);
+});
+
+test("a card stays while the cursor is in its link, and an address is not asked while it is written", async () => {
+  await startCards("[[a]]\nb");
+  await answer(0, { title: "A" });
+  await browser.value('document.querySelector("#note").focus()');
+  const before = await tops();
+  await browser.key("right");
+  expect(await tops()).toEqual(before);
+  for (const key of ["down", "end"]) await browser.key(key);
+  expect((await note()).at).toEqual([7, 7]);
+  await browser.key("up");
+  expect((await note()).at).toEqual([5, 5]);
+  await browser.key("cmd+down");
+  await browser.type("\nhttps://x.org/ab");
+  expect((await asked()).length).toBe(1);
+  await browser.key("up");
+  await browser.value(FRAME);
+  expect((await asked()).slice(1)).toEqual(["GET /cards/page?of=https%3A%2F%2Fx.org%2Fab"]);
+  await answer(1, { title: "X" });
+  // A press on it is one on its link, also with the cursor in it.
+  const press = async (i) => {
+    const [x, y] = await browser.value(`(() => { const { x, y } = document.querySelectorAll(".rubric-card")[${i}].getBoundingClientRect(); return [x + 20, y + 20]; })()`);
+    for (const type of ["mousePressed", "mouseReleased"]) await browser.cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+  };
+  const { at } = await note();
+  await press(1);
+  await press(0);
+  expect(await browser.value("links")).toEqual(["https://x.org/ab", "a"]);
+  expect((await note()).at).toEqual(at);
+});
+
 test("the files that are built are enough", async () => {
   const seen = await browser.value(`(async () => {
     const { createEditor } = await import("/dist/rubric.js");

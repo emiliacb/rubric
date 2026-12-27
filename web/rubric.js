@@ -1,5 +1,6 @@
 /** The editor in a page. The browser gives the cursor, the selection and what the keyboard composes; the core has the text, and what is seen is drawn again from it. */
 import { ALL, LETTER, LINE, Note, WORD } from "./note.js";
+import { Cards } from "./cards.js";
 import { Options } from "./options.js";
 
 const PART = 100; // lines drawn together, so the browser skips the ones that are not seen
@@ -112,6 +113,7 @@ export class Editor {
   #dragging = false;
   #stop = new AbortController();
   #options;
+  #cards;
 
   constructor(root, note, { marks, onChange, onEnter, hint, onLink, picture, onPictures, request }) {
     this.#root = root;
@@ -130,6 +132,13 @@ export class Editor {
         this.#draw(call());
       },
       signal: this.#stop.signal,
+    });
+    this.#cards = new Cards(note, {
+      request,
+      picture,
+      onNone: () => {
+        if (!this.#composing) this.#dress();
+      },
     });
     root.classList.add("rubric");
     root.contentEditable = "true";
@@ -252,7 +261,11 @@ export class Editor {
 
   /** Adds a plugin by its manifest, or throws why it cannot be used. */
   addPlugin(manifest) {
-    this.#options.add(manifest);
+    const { complete = [], card = [] } = manifest;
+    const [options, cards] = [complete, card].map((space) => this.note.manifestOf(manifest, space));
+    this.#options.add(options);
+    this.#cards.add(cards);
+    this.#dress();
   }
 
   /** Writes a text where the one between two bytes was, and leaves the cursor after it. */
@@ -308,6 +321,7 @@ export class Editor {
 
   /** The link that the mouse opens: one where the cursor is not, or any with the command key. With alt the cursor goes in it. */
   #linkOf({ target, clientX, clientY, button, altKey, shiftKey, ctrlKey, metaKey }) {
+    if (this.#onLink && !button && target.classList.contains("rubric-card")) return this.note.linkAt(this.#byteOf(target.parentNode, 0) + 1);
     // A link always has a style, so it is never a text alone in its line.
     if (!this.#onLink || button || altKey || shiftKey || target.parentNode?.parentNode?.parentNode !== this.#root) return null;
     const { offsetNode, offset } = document.caretPositionFromPoint(clientX, clientY) ?? {};
@@ -358,7 +372,8 @@ export class Editor {
     const line = this.#lines[index];
     const names = (bits) => this.note.styles.filter((_, i) => bits & 1 << i).join(" ");
     const pictures = this.#picturesIn(index, parts);
-    const key = `${style} ${parts.map((part) => `${part.text.length} ${part.style}`)} ${pictures.map(({ text }) => text)}`;
+    const card = this.#cardIn(index, parts);
+    const key = `${card?.path} ${style} ${parts.map((part) => `${part.text.length} ${part.style}`)} ${pictures.map(({ text }) => text)}`;
     const old = this.#looks.get(line);
     const isNew = old ? old !== key : style || parts.some((part) => part.style);
     if (isNew) {
@@ -371,6 +386,7 @@ export class Editor {
           if (!this.#composing) this.#dress();
         }));
       }
+      if (card) line.append(this.#cards.draw(card.path, card.text));
     }
     this.#looks.set(line, key);
     for (const [i, { style: has, hides }] of parts.entries()) {
@@ -379,6 +395,20 @@ export class Editor {
     }
     line.classList.toggle("blank", parts.length > 0 && !pictures.length && parts.every(({ hides }) => hides));
     return isNew;
+  }
+
+  /** The card of a link that is alone in its line. One that is being written has none until the cursor leaves it. */
+  #cardIn(index, parts) {
+    const { note } = this;
+    const [link, picture] = ["link", "picture"].map((name) => 1 << note.styles.indexOf(name));
+    if (this.#marks || this.#cards.isEmpty || !parts.some(({ style }) => style & link) || parts.some(({ style }) => style & picture)) return null;
+    const { text } = note.lines[index];
+    const [from, to] = [text.length - text.trimStart().length, text.trimEnd().length].map((at) => note.byteOf({ line: index, at }));
+    const alone = note.linkAt(from);
+    if (alone?.from !== from || alone.to !== to) return null;
+    const near = this.#near ? [...this.#near].sort((a, b) => a - b) : null;
+    const path = this.#cards.pathOf(from, near && near[0] <= to && near[1] >= from);
+    return path ? { ...alone, path } : null;
   }
 
   /** The pictures of a line that can be loaded, with the first and the last of the parts where each one is written. */
@@ -458,13 +488,22 @@ export class Editor {
     this.#scroll();
   }
 
+  /** The card that the cursor meets on its way up or down, where the browser would stop. */
+  #cardBeside(down) {
+    const line = this.#lines[this.note.placeOf(this.note.head).line - (down ? 0 : 1)];
+    return line?.querySelector(":scope > .rubric-card");
+  }
+
   /** Answers false if the browser has to do it, as at the two ends of the note and of what is seen. */
   #goUpOrDown(down, extend) {
     this.#take();
     const { note } = this;
     const cursor = this.#cursor();
     if (!cursor) return false;
-    const y = down ? cursor.bottom + cursor.height / 2 : cursor.top - cursor.height / 2;
+    let y = down ? cursor.bottom + cursor.height / 2 : cursor.top - cursor.height / 2;
+    const card = this.#cardBeside(down)?.getBoundingClientRect();
+    if (card && down && y > card.top - cursor.height / 2) y = card.bottom + cursor.height;
+    if (card && !down && y < card.bottom + cursor.height / 2) y = card.top - cursor.height / 2;
     const { offsetNode, offset } = document.caretPositionFromPoint(this.#column, y) ?? {};
     if (offsetNode === this.#root || offsetNode?.parentNode === this.#root) return false;
     const place = this.#placeOf(offsetNode, offset);
@@ -632,10 +671,14 @@ export class Editor {
     } else if ((key === "Home" || key === "End") && !altKey && !ctrlKey && !metaKey) {
       event.preventDefault();
       this.#goToEdge(key === "End", shiftKey);
-    } else if (isUpOrDown && this.#column === null) {
-      this.#column = this.#cursor()?.left ?? null;
-      this.#isColumnLost = false;
-    } else if (isUpOrDown && this.#isColumnLost && this.#goUpOrDown(key === "ArrowDown", shiftKey)) event.preventDefault();
+    } else if (isUpOrDown) {
+      if (this.#column === null) {
+        this.#column = this.#cursor()?.left ?? null;
+        this.#isColumnLost = false;
+      }
+      const down = key === "ArrowDown";
+      if ((this.#isColumnLost || this.#cardBeside(down)) && this.#goUpOrDown(down, shiftKey)) event.preventDefault();
+    }
   }
 
   /** What is dragged from the note itself is moved. */

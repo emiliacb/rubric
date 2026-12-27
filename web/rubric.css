@@ -6,6 +6,8 @@
   --rubric-line: light-dark(#dcdcdc, #3a3a3a);
   --rubric-cursor: var(--rubric-accent);
   --rubric-picture-height: 480px;
+  --rubric-card-height: 6.2em;
+  --rubric-card-width: 34em;
   --rubric-time-picture: 200ms;
   caret-color: var(--rubric-cursor);
   overflow: auto;
@@ -52,6 +54,41 @@
 .rubric img.sized { width: min(100%, var(--width) * 1px, var(--rubric-picture-height) * var(--width) / var(--height)); }
 .rubric :not(.hidden) > img { display: block; }
 .rubric img.late { opacity: 0; }
+
+/* The card of a link has the same height while it is waited for, so nothing moves when it arrives. */
+.rubric-card {
+  display: flex;
+  box-sizing: border-box;
+  width: min(100%, var(--rubric-card-width));
+  height: var(--rubric-card-height);
+  margin: 0.3em 0;
+  overflow: hidden;
+  position: relative;
+  border: 1px solid var(--rubric-line);
+  border-radius: 8px;
+  background: var(--rubric-back);
+  cursor: pointer;
+  user-select: none;
+  white-space: normal;
+}
+.rubric-card::part(words) { flex: 1; min-width: 0; padding: 0.6em 0.9em; line-height: 1.4; }
+.rubric-card::part(title), .rubric-card::part(text) { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; }
+.rubric-card::part(title) { -webkit-line-clamp: 1; font-weight: 600; }
+.rubric-card::part(text) { -webkit-line-clamp: 2; margin-top: 0.2em; color: var(--rubric-quiet); font-size: 0.88em; }
+.rubric-card::part(picture) { max-width: 40%; height: 100%; object-fit: scale-down; background: var(--rubric-fill); }
+.rubric-card::part(play) {
+  position: absolute;
+  right: 0.7em;
+  bottom: 0.7em;
+  width: 0;
+  height: 0;
+  border: solid transparent;
+  border-width: 0.45em 0 0.45em 0.8em;
+  border-left-color: #fff;
+  filter: drop-shadow(0 0 2px #000);
+}
+.rubric-card.arrived::part(words), .rubric-card.arrived::part(picture) { animation: rubric-arrive var(--rubric-time-picture) cubic-bezier(0.23, 1, 0.32, 1); }
+@keyframes rubric-arrive { from { opacity: 0; } }
 
 /* What is completed. It is out of the note, and gets the colors and the font of it. */
 .rubric-options {
