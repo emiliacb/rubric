@@ -26,6 +26,7 @@ pub fn style(name: &str, colors: &Colors, style: &mut Style) {
         "link" => style.color = Some(colors.accent),
         "table" => style.is_row = true,
         "header" => style.weight = 650.0,
+        "picture" => style.is_picture = true,
         "bar" => {
             style.color = Some(colors.quiet);
             style.is_gap = true;

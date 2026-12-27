@@ -1,10 +1,12 @@
 //! The note in a window without a screen: the same keys as in the page, and what is drawn.
-use rubric_window::field::{self, Field, HasField, view};
+use std::sync::Arc;
+
+use rubric_window::field::{self, Field, HasField, Picture, view};
 use rubric_window::markdown;
 use rubric_window::style::{Colors, Theme};
 use rune::rune_json::{Value, parse_owned};
 use rune::tooling::{HeadlessStepper, HeadlessStepperConfig};
-use rune::{App, AppSpec, Cx, El, Ime, Key, KeyEvent, Mods, PhysicalInput, ScrollSpec, Tx};
+use rune::{App, AppSpec, Cx, El, ImageCache, Ime, Key, KeyEvent, Mods, PhysicalInput, ScrollSpec, Tx};
 
 struct Ui {
     field: Field,
@@ -392,6 +394,40 @@ fn a_table_has_its_columns_in_line() {
     person.key("up");
     person.key("up");
     assert!(text[..person.note().2].ends_with("| x | y |") || text[..person.note().2].ends_with("| x"));
+}
+
+#[test]
+fn a_picture_is_seen_with_its_size_and_never_bigger_than_it_is() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/previews/");
+    let cache = ImageCache::new(Arc::new(|| {}));
+    let images = ["16-9.png", "1-1.png", "9-16.png", "wide.png", "tall.png", "moving.gif", "lost.png"].map(|name| (name, cache.load(std::fs::read(format!("{folder}{name}")).unwrap_or_default())));
+    for (name, image) in &images {
+        assert_eq!(image.wait().is_ok(), *name != "lost.png", "{name}");
+    }
+    let text = "x\n![one](191-100.png)\na ![two](moving.gif)![three](16-9.png) b\n![no](no) ![](no)\n![lost](lost.png)\n|a|\n|-|\n|![d](1-1.png)|";
+    let mut person = Person::new(text);
+    person.window.update(|ui, _| {
+        ui.field.theme.picture_height = 100.0;
+        ui.field.picture = Box::new(move |address| {
+            let name = if address == "191-100.png" { "16-9.png" } else { address };
+            let (_, image) = images.iter().find(|(its, _)| *its == name)?;
+            Some(Picture { image: image.clone(), size: (address == "191-100.png").then_some([1200.0, 628.0]) })
+        });
+    });
+    person.picture("window-pictures.png");
+    let before = person.middle_of(2);
+    person.press_at(60.0, 90.0, 1);
+    person.picture("window-pictures-near.png");
+    assert_eq!(person.note().2, 2);
+    // Its words are a line above it now.
+    assert!((person.middle_of(2) - before - 27.0).abs() < 3.0);
+    person.key("down");
+    assert_eq!(person.note().2, 22);
+    for (key, head) in [("shift+up", 2), ("shift+down", 22), ("shift+up", 2), ("shift+up", 0), ("shift+down", 2), ("down", 22), ("up", 2)] {
+        person.key(key);
+        assert_eq!(person.note().2, head, "{key}");
+    }
+    assert_eq!(person.note().0, text);
 }
 
 #[test]
