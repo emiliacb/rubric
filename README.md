@@ -29,9 +29,15 @@ In a page, with the styles `web/rubric.css` and `plugins/markdown/markdown.css`:
 ```js
 import { createEditor } from "./web/rubric.js";
 const editor = await createEditor(element, { core: "/dist/rubric.wasm", text, onChange });
+editor.note.text; // the text now
+editor.marks = true; // the marks are always seen, as in a source; false hides them again
+editor.replace(from, to, "[[a note]]"); // two bytes, and the text that goes there
+editor.close();
 ```
 
-In a window, `Field::new("note", &text, markdown::style)`, as in `window/src/main.rs`. The colors and the sizes of a page are variables of CSS, like `--rubric-accent` and `--markdown-heading-1`.
+`core` can be a `WebAssembly.Module` too.
+
+In a window, `Field::new("note", &text, markdown::style)`, as in `window/src/main.rs`. `field.shows_marks` and `field.replace` do the same there. The colors and the sizes of a page are variables of CSS, like `--rubric-accent` and `--markdown-heading-1`.
 
 ## The tests
 

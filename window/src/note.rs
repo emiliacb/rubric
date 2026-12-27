@@ -7,6 +7,7 @@ unsafe extern "C" {
     fn rubric_size(note: u64) -> i64;
     fn rubric_read(note: u64, from: u32, out: *mut u8, size: usize) -> u32;
     fn rubric_insert(note: u64, text: *const u8, size: usize, out: *mut u32, places: usize) -> u32;
+    fn rubric_replace(note: u64, from: u32, to: u32, text: *const u8, size: usize, out: *mut u32, places: usize) -> u32;
     fn rubric_select(note: u64, anchor: u32, head: u32, out: *mut u32, places: usize) -> u32;
     fn rubric_move(note: u64, unit: u32, forward: bool, extend: bool, out: *mut u32, places: usize) -> u32;
     fn rubric_erase(note: u64, unit: u32, forward: bool, out: *mut u32, places: usize) -> u32;
@@ -115,6 +116,10 @@ impl Note {
 
     pub fn insert(&mut self, text: &str) {
         self.act(|core, out| unsafe { rubric_insert(core, text.as_ptr(), text.len(), out, 5) });
+    }
+
+    pub fn replace(&mut self, from: usize, to: usize, text: &str) {
+        self.act(|core, out| unsafe { rubric_replace(core, from as u32, to as u32, text.as_ptr(), text.len(), out, 5) });
     }
 
     pub fn select(&mut self, anchor: usize, head: usize) {

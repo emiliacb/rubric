@@ -50,15 +50,19 @@ function pastHidden(line, at) {
   return at >= end ? size : at;
 }
 
-/** @param {{ core: string | URL, text?: string, onChange?: () => void }} options `core` is the address of rubric.wasm. */
-export async function createEditor(root, { core, text = "", onChange = () => {} }) {
-  const module = await WebAssembly.compileStreaming(fetch(core));
-  return new Editor(root, new Note(module, text), onChange);
+/**
+ * @param {{ core: string | URL | WebAssembly.Module, text?: string, marks?: boolean, onChange?: () => void }} options
+ * `core` is rubric.wasm or its address, and with `marks` they are always seen.
+ */
+export async function createEditor(root, { core, text = "", marks = false, onChange = () => {} }) {
+  const module = core instanceof WebAssembly.Module ? core : await WebAssembly.compileStreaming(fetch(core));
+  return new Editor(root, new Note(module, text), { marks, onChange });
 }
 
 export class Editor {
   #root;
   #onChange;
+  #marks;
   #lines = [];
   /** Which parts are near what is seen. Only these are drawn with their styles. */
   #seen = new WeakMap();
@@ -78,8 +82,9 @@ export class Editor {
   #dragging = false;
   #stop = new AbortController();
 
-  constructor(root, note, onChange) {
+  constructor(root, note, { marks, onChange }) {
     this.#root = root;
+    this.#marks = marks;
     this.#onChange = onChange;
     this.note = note;
     root.classList.add("rubric");
@@ -151,6 +156,22 @@ export class Editor {
     this.#root.contentEditable = "false";
   }
 
+  /** Whether the marks are always seen. */
+  get marks() {
+    return this.#marks;
+  }
+
+  set marks(marks) {
+    this.#marks = marks;
+    this.#dress();
+  }
+
+  /** Writes a text where the one between two bytes was, and leaves the cursor after it. */
+  replace(from, to, text) {
+    this.#recover();
+    this.#draw(this.note.replace(from, to, text));
+  }
+
   #byteOf(node, offset) {
     const place = this.#placeOf(node, offset);
     return place && this.note.byteOf(place);
@@ -199,7 +220,8 @@ export class Editor {
   /** Draws the styles of the lines that are seen, and hides their marks or shows them. */
   #dress() {
     const { note } = this;
-    if (document.activeElement !== this.#root) this.#near = null;
+    if (this.#marks) this.#near = [0, 0xffff_ffff];
+    else if (document.activeElement !== this.#root) this.#near = null;
     else if (!this.#pressing) this.#near = [note.anchor, note.head];
     let first = 0;
     let isLost = this.#isPast;

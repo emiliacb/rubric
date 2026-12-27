@@ -61,6 +61,13 @@ pub fn insert(note: u64, text: [u8], mut out: [u32]) -> u32 {
     act(note, mut out) { mut n => n.insert(added) }
 }
 
+/// Writes the text where the one from `from` to `to` was. It is undone alone, and the selection comes back as it was.
+@export("rubric_replace")
+pub fn replace(note: u64, from: u32, to: u32, text: [u8], mut out: [u32]) -> u32 {
+    let .Some(added) = rubric.clean(text) else { return REFUSED }
+    act(note, mut out) { mut n => n.replace(from.to_u64(), to.to_u64(), added, .Other) }
+}
+
 @export("rubric_select")
 pub fn select(note: u64, anchor: u32, head: u32, mut out: [u32]) -> u32 {
     act(note, mut out) { mut n => if n.select(anchor.to_u64(), head.to_u64()) { .Some(NOTHING) } else { .None } }
