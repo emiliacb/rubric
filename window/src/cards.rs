@@ -153,8 +153,8 @@ pub fn draw<S: HasField>(field: &Field, Below { path, words, target }: Below, co
     let picture = picture.and_then(|picture| {
         let size = picture.size.or_else(|| picture.image.intrinsic_size())?;
         let high = theme.card_height;
-        let scale = (theme.card_width.min(if field.width > 0.0 { field.width } else { f32::INFINITY }) * 0.4 / size[0]).min(high / size[1]).min(1.0);
-        Some(rune::el().size(size[0] * scale, high).fill(colors.fill).corners([0.0, theme.radius, theme.radius, 0.0]).pixels_fit(picture.image.pixels(), SurfaceFit::Fit).key("picture").transition(arrives))
+        let scale = (theme.card_width.min(if field.width > 0.0 { field.width } else { f32::INFINITY }) * 0.4 / size[0]).min(high / size[1]);
+        Some(rune::el().size(size[0] * scale, high).fill(colors.fill).corners([0.0, theme.radius, theme.radius, 0.0]).pixels_fit(picture.image.pixels(), SurfaceFit::Fill).key("picture").transition(arrives))
     });
     let play = ready.filter(|card| card.is_video).map(|_| {
         let side = theme.size * 1.6;

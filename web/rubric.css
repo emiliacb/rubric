@@ -84,7 +84,7 @@
 .rubric-card::part(title), .rubric-card::part(text) { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; }
 .rubric-card::part(title) { -webkit-line-clamp: 1; font-weight: 600; }
 .rubric-card::part(text) { -webkit-line-clamp: 2; margin-top: 0.2em; color: var(--rubric-quiet); font-size: 0.88em; }
-.rubric-card::part(picture) { max-width: 40%; height: 100%; object-fit: scale-down; background: var(--rubric-fill); }
+.rubric-card::part(picture) { max-width: 40%; height: 100%; object-fit: cover; background: var(--rubric-fill); }
 .rubric-card::part(play) {
   position: absolute;
   right: 0.7em;
