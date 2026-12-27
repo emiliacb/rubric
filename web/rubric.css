@@ -21,7 +21,7 @@
 }
 
 /* It takes no place, so the cursor and the text are where they would be without it. */
-.rubric.empty::before {
+.rubric.rubric-empty::before {
   content: attr(data-hint);
   float: left;
   height: 0;
@@ -29,18 +29,18 @@
   pointer-events: none;
 }
 
-.rubric .hidden {
+.rubric .rubric-hidden {
   display: none;
 }
 
 /* A line where everything hides keeps its height, and a place for the mouse. */
-.rubric .blank .hidden {
+.rubric .rubric-blank .rubric-hidden {
   display: inline;
   color: transparent;
 }
 
 /* A picture is in the last of its marks, so it is seen while they hide. */
-.rubric .hidden:has(> img) { display: inline; font-size: 0; }
+.rubric .rubric-hidden:has(> img) { display: inline; font-size: 0; }
 .rubric img {
   width: min(100%, var(--rubric-picture-height) * var(--width) / var(--height));
   aspect-ratio: var(--width) / var(--height);
@@ -49,9 +49,9 @@
   vertical-align: top;
   transition: opacity var(--rubric-time-picture) cubic-bezier(0.23, 1, 0.32, 1);
 }
-.rubric img.sized { width: min(100%, var(--width) * 1px, var(--rubric-picture-height) * var(--width) / var(--height)); }
-.rubric :not(.hidden) > img { display: block; }
-.rubric img.late { opacity: 0; }
+.rubric img.rubric-sized { width: min(100%, var(--width) * 1px, var(--rubric-picture-height) * var(--width) / var(--height)); }
+.rubric :not(.rubric-hidden) > img { display: block; }
+.rubric img.rubric-late { opacity: 0; }
 
 /* What is completed. It is out of the note, and gets the colors and the font of it. */
 .rubric-options {
