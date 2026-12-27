@@ -185,6 +185,23 @@ test("a program gives the core as a module, says how it is seen and puts a text"
   expect(await note()).toEqual({ text: "ñ [[wh", at: [7, 7] });
 });
 
+test("the cursor stays in the screen when what scrolls is around the note", async () => {
+  const sheet = (rules) => browser.value(`document.querySelector("#note").insertAdjacentHTML("beforebegin", "<style id=around>#note { height: auto; overflow: visible } ${rules}</style>")`);
+  const height = () => browser.value("(() => { const range = getSelection().getRangeAt(0); const { top, bottom } = range.getClientRects()[0] ?? range.startContainer.getBoundingClientRect(); return [top, innerHeight - bottom]; })()");
+  for (const [rules, header] of [["", 0], ["html { scroll-padding-top: 50px; scroll-behavior: smooth } #note { margin-top: 90px }", 50], ["html, body { height: 100% } body { overflow: auto }", 0]]) {
+    await start("some words\n".repeat(400));
+    await sheet(rules);
+    await browser.value(FRAME);
+    for (const keys of [["cmd+a", "right"], ["enter", "enter", "enter"], ["cmd+a", "left"], ["cmd+a", "right"]]) {
+      for (const key of keys) await browser.key(key);
+      for (let frame = 0; frame < 5; frame++) await browser.value(FRAME);
+      const [above, below] = await height();
+      expect({ rules, keys, above, below, isSeen: above >= header - 1 && below >= -1 }).toMatchObject({ isSeen: true });
+    }
+    await browser.value('document.querySelector("#around").remove()');
+  }
+});
+
 test("nothing is marked as near when the note does not have the keys", async () => {
   await start("# one");
   expect(await seen()).toBe("# one");

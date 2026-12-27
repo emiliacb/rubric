@@ -245,7 +245,7 @@ export class Editor {
     if (!this.#seen.has(part)) {
       const { top, bottom } = part.getBoundingClientRect();
       const { top: start, bottom: end } = this.#root.getBoundingClientRect();
-      this.#seen.set(part, bottom >= start && top <= end);
+      this.#seen.set(part, bottom >= Math.max(start, 0) && top <= Math.min(end, innerHeight));
     }
     return this.#seen.get(part);
   }
@@ -316,15 +316,30 @@ export class Editor {
     return true;
   }
 
-  #scroll() {
+  /** A part that comes into view gets its real height some frames later, and moves what is below. */
+  #scroll(frames = 3) {
     const cursor = this.#cursor();
     if (!cursor) return;
-    const { top, bottom } = cursor;
-    const seen = this.#root.getBoundingClientRect();
-    const by = Math.min(top - seen.top, Math.max(bottom - seen.bottom, 0));
-    if (Math.abs(by) < 1) return;
-    this.#root.scrollTop += by;
-    requestAnimationFrame(() => this.#scroll()); // the parts that come into view get their real height, and move what is below
+    let { top, bottom } = cursor;
+    let isFar = false;
+    let isMoved = false;
+    // What scrolls can be the root or something around it.
+    for (let box = this.#root; box; box = box.parentElement) {
+      const seen = box === document.scrollingElement ? { top: 0, bottom: innerHeight } : box.getBoundingClientRect();
+      const { scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(box);
+      const above = top - seen.top - (parseFloat(scrollPaddingTop) || 0);
+      const below = bottom - seen.bottom + (parseFloat(scrollPaddingBottom) || 0);
+      const by = Math.min(above, Math.max(below, 0));
+      if (Math.abs(by) < 1) continue;
+      isFar = true;
+      const before = box.scrollTop;
+      box.scrollTo({ top: before + by, behavior: "instant" });
+      const moved = box.scrollTop - before;
+      top -= moved;
+      bottom -= moved;
+      isMoved ||= Math.abs(moved) >= 1;
+    }
+    if (isFar && frames) requestAnimationFrame(() => this.#scroll(isMoved ? 3 : frames - 1));
   }
 
   #parts(lines) {
