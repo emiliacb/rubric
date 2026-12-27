@@ -123,6 +123,42 @@ pub fn link(note: u64, at: u32, mut out: [u32]) -> u32 {
     DONE
 }
 
+/// Whether a manifest of a plugin can be used, as `plugins.blood` says how it comes. It answers `DONE`, or fills `out` with why not and answers one more than its bytes.
+@export("rubric_check")
+pub fn check(manifest: [u8], mut out: [u8]) -> u32 {
+    let .Some(why) = rubric.why_not(manifest) else { return DONE }
+    write_into(mut out, why) + 1
+}
+
+priv fn write_into(mut out: [u8], text: [u8]) -> u32 {
+    if text.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, text) }
+    text.len().to_u32()
+}
+
+/// Fills `out` with the path that the plugin of a manifest is asked where the cursor is, and answers its bytes. If they do not fit it writes none, and 0 is no question.
+@export("rubric_question")
+pub fn question(note: u64, manifest: [u8], mut out: [u8]) -> u32 {
+    let .Some(n) = std.hot.try_box_take<rubric.Note>(note) else { return 0 }
+    let path = n.question(manifest)
+    let _ = std.hot.try_box_put<rubric.Note>(note, move n)
+    let .Some(asked) = path else { return 0 }
+    write_into(mut out, asked.view_of())
+}
+
+/// Answers one more than how many options of an answer are shown, or 0 if the answer is wrong.
+@export("rubric_options")
+pub fn options(answer: [u8]) -> u32 {
+    let .Some(count) = rubric.options_in(answer) else { return 0 }
+    count.to_u32() + 1
+}
+
+/// Writes what was chosen where its question is. It is `REFUSED` if there is no question now.
+@export("rubric_choose")
+pub fn choose(note: u64, manifest: [u8], chosen: [u8], mut out: [u32]) -> u32 {
+    let .Some(added) = rubric.clean(chosen) else { return REFUSED }
+    act(note, mut out) { mut n => n.choose(manifest, added) }
+}
+
 /// The names of the styles, with a space between them. The first one is the lowest bit of a style.
 @export("rubric_styles")
 pub fn styles(mut out: [u8]) -> u32 {

@@ -1,0 +1,84 @@
+namespace rubric
+
+/// A plugin made up for the tests, with marks that Markdown does not have.
+priv const MADE_UP: str = "x|/x|<<|>>|GET /find?q=|@||GET /names?q="
+
+/// What is written with a "|" after each field but the last.
+priv fn fields(s: str) -> std.bytes.Bytes {
+    let out = bytes(s)
+    for i in 0..out.len() { if out.byte(i) == '|' { out.set(i, BETWEEN) } }
+    out.push_byte(BETWEEN)
+    out
+}
+
+/// A note with the cursor where "|" is.
+priv fn at_cursor(s: str) -> Note {
+    let at = std.text.find(s, "|") ?? 0
+    let n = note("${s[..at]}${s[at + 1..]}")
+    let byte = bytes(s[..at]).len()
+    let _ = n.select(byte, byte)
+    n
+}
+
+test "the words before the cursor are asked" {
+    let cases = [
+        ("a <<two w|", "/x/find?q=two%20w"), ("<<|", "/x/find?q="), ("<<ñ&#?/%|", "/x/find?q=%C3%B1%26%23%3F%2F%25"), ("<<a<<b|", "/x/find?q=b"), ("<<a|b>>", "/x/find?q=a"),
+        ("<<a>>|", ""), ("<|<a", ""), ("<<a\n|", ""), ("a|", ""), ("|", ""),
+        ("@ann|", "/x/names?q=ann"), ("a @an|", "/x/names?q=an"), ("me@an|", ""), ("@an n|", ""), ("<<a @b|", "/x/names?q=b"), ("@a<<b|", "/x/find?q=b"),
+    ]
+    for (text, path) in cases { 
+        let asked = at_cursor(text).question(fields(MADE_UP).view_of()) ?? std.bytes.Bytes.new()
+        assert std.bytes.eq(asked.view_of(), path)
+    }
+    let n = note("<<a")
+    let _ = n.select(0, 3)
+    assert n.question(fields(MADE_UP).view_of()) is .None
+}
+
+test "what is chosen takes the place of the question and is undone alone" {
+    let cases: [(str, str, u64); 5] = [
+        ("a <<two| b", "a <<ñ>> b", 8), ("<<tw|o>> b", "<<ñ>> b", 6), ("<<tw| <<b>>", "<<ñ>> <<b>>", 6), ("a\r\n<<|\r\nb", "a\r\n<<ñ>>\r\nb", 8), ("hi @a| b", "hi @ñ b", 6),
+    ]
+    for (text, after, head) in cases {
+        let n = at_cursor(text)
+        let before = copy_of(n.text.view_of())
+        let was = n.head
+        assert n.choose(fields(MADE_UP).view_of(), bytes("ñ")) is .Some(_)
+        assert std.bytes.eq(n.text.view_of(), bytes(after).view_of()) && n.head == head
+        let _ = n.undo()
+        assert std.bytes.eq(n.text.view_of(), before.view_of()) && n.head == was
+    }
+    let n = at_cursor("<<a|")
+    assert n.choose(fields(MADE_UP).view_of(), bytes("b>>c")) is .None
+    let other = at_cursor("a|")
+    assert other.choose(fields(MADE_UP).view_of(), bytes("b")) is .None
+    assert now(n) == "3 3 <<a"
+}
+
+test "a bad manifest says why" {
+    for one in [MADE_UP, "x|https://x.org/a"] { assert why_not(fields(one).view_of()) is .None }
+    let cases = [
+        "", "x", "|/x", "x|x", "x|//x", "x|file:///x", "x|/x|@", "x|/x|@|", "x|/x|||GET /a", "x|/x|@|b\n|GET /a",
+        "x|/x|@||POST /a", "x|/x|@||GET a", "x|/x|@||GET /../a", "x|/x|@||GET /%2e%2e/a", "x|/x|@||GET //a", "x|/x|@||GET /a#", "x|/x|@||GET /a\\b", "x|/x|@||",
+    ]
+    for one in cases {
+        assert (why_not(fields(one).view_of()) ?? "") != ""
+        assert at_cursor("@a|").question(fields(one).view_of()) is .None
+    }
+}
+
+test "only an answer that is right has options" {
+    assert (options_in(fields("A b|in c|a-b|ñ||ñ").view_of()) ?? 9) == 2
+    let none: [u8; 0] = []
+    assert (options_in(none) ?? 9) == 0
+    for one in ["", "a", "a|", "|b|c", "a|b|", "a\nb||a", "a||a\0", "a|b\r|a", "a||a|b"] { assert options_in(fields(one).view_of()) is .None }
+    let not_utf8 = fields("a||a")
+    not_utf8.set(3, 0xc3)
+    assert options_in(not_utf8.view_of()) is .None
+    let many = std.bytes.Bytes.new()
+    for _ in 0..200 { many.push_bytes(fields("a||a").view_of()) }
+    assert (options_in(many.view_of()) ?? 9) == 100
+    let long = fields("a||a")
+    while long.len() <= LIMIT { long.push_bytes(fields("a||a").view_of()) }
+    assert options_in(long.view_of()) is .None
+}
