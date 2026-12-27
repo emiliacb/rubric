@@ -340,7 +340,11 @@ export class Editor {
 
   /** The link that the mouse opens: one where the cursor is not, or any with the command key. With alt the cursor goes in it. */
   #linkOf({ target, clientX, clientY, button, altKey, shiftKey, ctrlKey, metaKey }) {
-    if (this.#onLink && !button && target.classList.contains("rubric-card")) return this.note.linkAt(this.#byteOf(target.parentNode, 0) + 1);
+    if (this.#onLink && !button && target.classList.contains("rubric-card")) {
+      const { line } = this.#placeOf(target.parentNode, 0);
+      const { text } = this.note.lines[line];
+      return this.note.linkAt(this.note.byteOf({ line, at: text.length - text.trimStart().length }) + 1);
+    }
     // A link always has a style, so it is never a text alone in its line.
     if (!this.#onLink || button || altKey || shiftKey || target.parentNode?.parentNode?.parentNode !== this.#root) return null;
     const { offsetNode, offset } = document.caretPositionFromPoint(clientX, clientY) ?? {};

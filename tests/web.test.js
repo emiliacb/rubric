@@ -644,6 +644,14 @@ test("a link that is alone in its line has a card below it", async () => {
   expect(await browser.errors).toEqual([]);
 });
 
+test("a card of a link after blanks opens it", async () => {
+  await startCards("   [[a]]\nend");
+  await answer(0, { title: "A" });
+  const [x, y] = await browser.value('(() => { const { x, y } = document.querySelector(".rubric-card").getBoundingClientRect(); return [x + 20, y + 20]; })()');
+  for (const type of ["mousePressed", "mouseReleased"]) await browser.cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+  expect(await browser.value("links")).toEqual(["a"]);
+});
+
 test("a card with a long text keeps only its start", async () => {
   await startCards("[[a]]\nend");
   await answer(0, { title: "😀".repeat(5000), text: "ñ".repeat(5000) });
