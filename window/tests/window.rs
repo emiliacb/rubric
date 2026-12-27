@@ -73,6 +73,9 @@ impl HasField for Ui {
             options::answered(self, number, Some(answer), tx);
         }
     }
+    fn drawn(&self, path: &str, _: bool) -> Option<El> {
+        path.ends_with("tall").then(|| rune::el().key("own").w_full().h(300.0).on_press(|ui: &mut Ui| ui.links.push("own".into())))
+    }
 }
 
 /// Only the field, or a page that scrolls and has the field between other things.
@@ -630,7 +633,7 @@ fn an_app_can_answer_at_once() {
     assert!(!person.has_list());
 }
 
-const CARDS: &str = r#"{ "name": "cards", "address": "/cards", "card": [{ "starts": "[[", "route": "GET /note?of=" }, { "starts": "https://", "route": "GET /page?of=" }] }"#;
+const CARDS: &str = r#"{ "name": "cards", "address": "/cards", "card": [{ "starts": "[[", "route": "GET /note?of=" }, { "starts": "![[", "route": "GET /note?of=" }, { "starts": "https://", "route": "GET /page?of=" }] }"#;
 
 fn person_with_cards(text: &str) -> Person {
     let mut person = Person::new(text);
@@ -710,6 +713,30 @@ fn a_picture_that_the_app_has_not_is_the_card_or_the_picture_that_a_plugin_says(
     assert!(person.has_card("/cards/page?of=https%3A%2F%2Fx.org%2Fa"));
     person.key("down");
     assert_eq!(person.note(), (text.into(), 27, 27));
+}
+
+#[test]
+fn a_note_that_is_shown_inside_of_another_one_is_drawn_by_the_app() {
+    let mut person = person_with_cards("a\n![[tall]]\nb\n![[other]]\nend");
+    assert_eq!(person.paths(), ["/cards/note?of=tall", "/cards/note?of=other"]);
+    let before = person.middle_of(2);
+    for at in [0, 1] {
+        person.answer(at, Some(r#"{ "title": "A note", "isDrawn": true }"#));
+    }
+    person.window.step_frames(2).unwrap();
+    assert!((person.middle_of(2) - before - (300.0 - 112.0)).abs() < 1.0);
+    assert_eq!(["tall", "other"].map(|name| person.has_card(&format!("/cards/note?of={name}"))), [false, true]);
+    let (x, y) = person.window.runtime_mut().find("own").unwrap();
+    person.press_at(x, y, 1);
+    assert_eq!(person.window.state_mut().links, ["own"]);
+    person.window.update(|_, tx| tx.focus("note", false));
+    person.key("cmd+up");
+    for (key, line) in [("down", 1), ("down", 2), ("up", 1), ("up", 0)] {
+        person.key(key);
+        person.window.step_frames(2).unwrap();
+        let head = person.note().2;
+        assert_eq!(person.window.state_mut().field.note.place_of(head).0, line, "{key}");
+    }
 }
 
 #[test]

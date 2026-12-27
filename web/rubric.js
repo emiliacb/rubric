@@ -84,9 +84,9 @@ function pastHidden(line, at) {
  * @param {{ core: string | URL | WebAssembly.Module, text?: string, marks?: boolean, onChange?: () => void, onEnter?: () => boolean, hint?: string, onLink?: (text: string) => void, picture?: (address: string) => { src: string, width?: number, height?: number } | string | null, onPictures?: (pictures: File[]) => string | null | Promise<string | null>, request?: (method: string, path: string, body: unknown) => Promise<unknown> }} options
  * `core` is rubric.wasm or its address, and with `marks` they are always seen. `onEnter` answers whether the program took the key, as to send, and `hint` is seen while there is no text. `onLink` gets the address of a link that is pressed, or the words between "[[" and "]]". `picture` says what is loaded for the address of a picture; without it none is. `onPictures` gets the pictures that are pasted or dropped, and answers what is written for them, at once or later. `request` asks a plugin and answers the JSON that it gives.
  */
-export async function createEditor(root, { core, text = "", marks = false, onChange = () => {}, onEnter = () => false, hint = "", onLink = null, picture = () => null, onPictures = null, request = async () => [] }) {
+export async function createEditor(root, { core, text = "", marks = false, onChange = () => {}, onEnter = () => false, hint = "", onLink = null, picture = () => null, drawn = () => null, onPictures = null, request = async () => [] }) {
   const module = core instanceof WebAssembly.Module ? core : await WebAssembly.compileStreaming(fetch(core));
-  return new Editor(root, new Note(module, text), { marks, onChange, onEnter, hint, onLink, picture, onPictures, request });
+  return new Editor(root, new Note(module, text), { marks, onChange, onEnter, hint, onLink, picture, drawn, onPictures, request });
 }
 
 export class Editor {
@@ -125,7 +125,7 @@ export class Editor {
   #cards;
   #peek;
 
-  constructor(root, note, { marks, onChange, onEnter, hint, onLink, picture, onPictures, request }) {
+  constructor(root, note, { marks, onChange, onEnter, hint, onLink, picture, drawn, onPictures, request }) {
     this.#root = root;
     this.#marks = marks;
     this.#onChange = onChange;
@@ -146,6 +146,7 @@ export class Editor {
     this.#cards = new Cards(note, {
       request,
       picture,
+      drawn,
       onOther: () => {
         if (!this.#composing) this.#dress();
       },
@@ -405,7 +406,7 @@ export class Editor {
 
   /** The link that the mouse opens: one where the cursor is not, or any with the command key. With alt the cursor goes in it. */
   #linkOf({ target, clientX, clientY, button, altKey, shiftKey, ctrlKey, metaKey }) {
-    if (this.#onLink && !button && target.classList.contains("rubric-card")) {
+    if (this.#onLink && !button && target.matches(".rubric-card:not(.rubric-drawn)")) {
       return { from: target, text: target.target };
     }
     // A link always has a style, so it is never a text alone in its line.
@@ -610,7 +611,10 @@ export class Editor {
     if (card && !down && y < card.bottom + cursor.height / 2) y = card.top - cursor.height / 2;
     const { offsetNode, offset } = document.caretPositionFromPoint(this.#column, y) ?? {};
     if (offsetNode === this.#root || offsetNode?.parentNode === this.#root) return false;
-    const place = this.#placeOf(offsetNode, offset);
+    const { line } = note.placeOf(note.head);
+    // One that is higher than the window has the other line outside of it.
+    const isFar = card && (y < 0 || y >= innerHeight) && this.#lines[line + (down ? 1 : -1)];
+    const place = isFar ? { line: line + (down ? 1 : -1), at: 0 } : this.#placeOf(offsetNode, offset);
     if (!place) return false;
     const head = note.byteOf(this.#past(place, extend ? note.placeOf(note.anchor) : place));
     if (down ? head <= note.head : head >= note.head) return false;

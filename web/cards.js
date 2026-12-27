@@ -11,16 +11,19 @@ export class Cards {
   #request;
   /** What is loaded for the address of a picture. */
   #pictureOf;
+  /** The node that the program draws for a path. */
+  #drawnOf;
   /** Something that was drawn as a card is not one: there is none, or it is a picture. */
   #onOther;
   #plugins = [];
   /** What was answered for each path: a card, null if there is none, or a promise of it. */
   #known = new Map();
 
-  constructor(note, { request, picture, onOther }) {
+  constructor(note, { request, picture, drawn, onOther }) {
     this.#note = note;
     this.#request = request;
     this.#pictureOf = picture;
+    this.#drawnOf = drawn;
     this.#onOther = onOther;
   }
 
@@ -68,10 +71,10 @@ export class Cards {
       known.then((card) => {
         if (!card || card.isPicture === true) return this.#onOther();
         if (!card.title) return;
-        this.#fill(element, card);
+        this.#fill(element, card, path);
         element.classList.add("rubric-arrived");
       });
-    } else if (known?.title) this.#fill(element, known);
+    } else if (known?.title) this.#fill(element, known, path);
     return element;
   }
 
@@ -88,7 +91,10 @@ export class Cards {
     return card;
   }
 
-  #fill(element, { title, text, picture, isVideo }) {
+  #fill(element, { title, text, picture, isVideo, isDrawn }, path) {
+    const drawn = isDrawn === true ? this.#drawnOf(path) : null;
+    element.classList.toggle("rubric-drawn", Boolean(drawn));
+    if (drawn) return element.shadowRoot.replaceChildren(drawn);
     const partOf = (name, tag, ...its) => {
       const part = document.createElement(tag);
       part.part = name;

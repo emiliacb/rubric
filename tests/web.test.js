@@ -654,10 +654,10 @@ test("a file that is dropped is written where it falls, and never opens", async 
   expect(await note()).toEqual({ text: "one two", at: [7, 7] });
 });
 
-const CARDS = { name: "cards", address: "/cards", card: [{ starts: "[[", route: "GET /note?of=" }, { starts: "https://", route: "GET /page?of=" }] };
+const CARDS = { name: "cards", address: "/cards", card: [{ starts: "[[", route: "GET /note?of=" }, { starts: "![[", route: "GET /note?of=" }, { starts: "https://", route: "GET /page?of=" }] };
 /** A note where each card waits in `asked` until the test answers it. */
 const startCards = async (text) => {
-  await browser.value(`(window.limit = 5000, window.asked = [], start(${JSON.stringify(text)}, { picture: (address) => address.endsWith("no") ? null : "/tests/previews/" + address, request: (method, path) => new Promise((answer, fail) => asked.push({ said: [method, path], answer, fail })) }).then(() => { document.activeElement.blur(); editor.addPlugin(${JSON.stringify(CARDS)}); }))`);
+  await browser.value(`(window.limit = 5000, window.asked = [], start(${JSON.stringify(text)}, { picture: (address) => address.endsWith("no") ? null : "/tests/previews/" + address, drawn: (path) => Object.assign(document.createElement("section"), { innerHTML: path + "<button>open</button><p style='height: 300px'>", onclick: () => links.push("own") }), request: (method, path) => new Promise((answer, fail) => asked.push({ said: [method, path], answer, fail })) }).then(() => { document.activeElement.blur(); editor.addPlugin(${JSON.stringify(CARDS)}); }))`);
   await browser.value(FRAME);
 };
 /** Each card that is seen: its words, and what else it has. */
@@ -713,6 +713,35 @@ test("a picture that the program has not is the card or the picture that a plugi
   expect(await seen()).toBe("![a page](https://x.org/no)\na  b\ngone\na link https://z.org\nend");
   expect(await cards()).toEqual(["A page, said"]);
   expect(await both()).toEqual([text, text]);
+  expect(await browser.errors).toEqual([]);
+});
+
+test("a note that is shown inside of another one is drawn by the program, as high as it is", async () => {
+  const text = "a ![[b#no]] d\nend";
+  await startCards(text);
+  await answer(0, { title: "B", isDrawn: true });
+  await browser.value(FRAME);
+  expect(await asked()).toEqual(["GET /cards/note?of=b%23no"]);
+  expect(await seen()).toBe("a  d\nend");
+  expect(await browser.value('(({ shadowRoot, offsetHeight }) => [shadowRoot.querySelector("section").textContent, offsetHeight > 300])(document.querySelector(".rubric-card"))')).toEqual(["/cards/note?of=b%23noopen", true]);
+  const [x, y] = await browser.value('(({ x, y }) => [x + 5, y + 5])(document.querySelector(".rubric-card").shadowRoot.querySelector("button").getBoundingClientRect())');
+  for (const type of ["mousePressed", "mouseReleased"]) await browser.cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+  expect(await browser.value("links")).toEqual(["own"]);
+  await browser.value('document.querySelector("#note").focus()');
+  await browser.key("cmd+up");
+  await browser.key("right");
+  await browser.key("right");
+  await browser.value(FRAME);
+  expect(await seen()).toBe(text);
+  await browser.key("down");
+  await browser.key("x");
+  expect((await both())[0]).toMatch(/^a !\[\[b#no\]\] d\n.*x/);
+  await browser.value('document.querySelector(".rubric-card").shadowRoot.querySelector("p").style.height = "3000px"');
+  for (const [key, line] of [["up", 0], ["down", 1]]) {
+    await browser.key(key);
+    await browser.value(FRAME);
+    expect(await browser.value("editor.note.placeOf(editor.note.head).line")).toBe(line);
+  }
   expect(await browser.errors).toEqual([]);
 });
 

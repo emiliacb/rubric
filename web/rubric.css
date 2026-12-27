@@ -80,6 +80,8 @@
   transition: scale var(--rubric-time-press) cubic-bezier(0.23, 1, 0.32, 1);
 }
 .rubric-card:active { scale: 0.98; }
+/* What the program draws is as high as it is. */
+.rubric-card.rubric-drawn { display: block; width: auto; height: auto; overflow: visible; scale: 1; border: 0; border-radius: 0; background: none; cursor: auto; }
 .rubric-card::part(words) { flex: 1; min-width: 0; padding: 0.6em 0.9em; line-height: 1.4; }
 .rubric-card::part(title), .rubric-card::part(text) { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; }
 .rubric-card::part(title) { -webkit-line-clamp: 1; font-weight: 600; }

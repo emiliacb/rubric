@@ -32,7 +32,8 @@ priv fn inline(text: str, from: u64, to: u64, mut out: Vec<rubric.Range>, mut li
             if next > to { next = to }
             runs.push(run_of(text, from, at, next, to))
         } else if c == '[' {
-            let end = note_link(line, at, to, mut out, mut links)
+            let is_shown = at > from && line[at - 1] == '!'
+            let end = note_link(line, if is_shown { at - 1 } else { at }, at, to, mut out, mut links)
             if end == at { brackets.push(Bracket { at, runs: runs.len() }) } else { next = end }
         } else if c == ']' {
             if brackets.try_pop() is .Some(bracket) {
@@ -88,8 +89,8 @@ priv fn code(line: [u8], at: u64, to: u64, mut out: Vec<rubric.Range>) -> u64 {
     if inside < to { inside } else { to }
 }
 
-/// `[[note]]`, or `[[note|what is read]]`. Answers where it ends, or `at` if it is not one.
-priv fn note_link(line: [u8], at: u64, to: u64, mut out: Vec<rubric.Range>, mut links: Vec<rubric.Link>) -> u64 {
+/// `[[note]]`, or `[[note|what is read]]`. Answers where it ends, or `at` if it is not one. With a "!" at its `start` the note is shown there, as a picture is.
+priv fn note_link(line: [u8], start: u64, at: u64, to: u64, mut out: Vec<rubric.Range>, mut links: Vec<rubric.Link>) -> u64 {
     if at + 1 >= to || line[at + 1] != '[' { return at }
     let end = std.bytes.find_byte(line, at, to, ']')
     if end + 1 >= to || line[end + 1] != ']' || end == at + 2 { return at }
@@ -101,11 +102,12 @@ priv fn note_link(line: [u8], at: u64, to: u64, mut out: Vec<rubric.Range>, mut 
     if has_words {
         push_pair(name, bar + 1, end, end + 2, LINK, mut out)
         // The name hides with the marks, but is not one of them.
-        for i in out.len() - 2..out.len() { out[i].near_from = at }
-        out.push(rubric.Range { from: at, to: at + 2, style: MARK, hides: true, near_from: at, near_to: end + 2 })
-        out.push(rubric.Range { from: at + 2, to: name, style: LINK, hides: true, near_from: at, near_to: end + 2 })
-    } else { push_pair(at, at + 2, name, end + 2, LINK, mut out) }
-    links.push(rubric.Link { from: at, to: end + 2, target_from: at + 2, target_to: name })
+        for i in out.len() - 2..out.len() { out[i].near_from = start }
+        out.push(rubric.Range { from: start, to: at + 2, style: MARK, hides: true, near_from: start, near_to: end + 2 })
+        out.push(rubric.Range { from: at + 2, to: name, style: LINK, hides: true, near_from: start, near_to: end + 2 })
+    } else { push_pair(start, at + 2, name, end + 2, LINK, mut out) }
+    if start < at { out.push(rubric.Range { from: start, to: end + 2, style: PICTURE }) }
+    links.push(rubric.Link { from: start, to: end + 2, target_from: at + 2, target_to: name })
     end + 2
 }
 

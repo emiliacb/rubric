@@ -97,7 +97,7 @@ test "links" {
         ("![a](b)", "<![>{link+picture a}<](b)>"), ("x ![](b) y", "x {mark+picture ![](b)} y"), ("[![a](b)](c)", "<[><![>{link+picture a}<](b)><](c)>"),
         ("[a] (b) [](c) [d](e f)", "[a] (b) [](c) [d](e f)"),
         ("[a [b](c)](d)", "[a <[>{link b}<](c)>](d)"),
-        ("[[a b]] [[a|c]] [[]]", "<[[>{link a b}<]]> <[[><a><|>{link c}<]]> [[]]"), ("[[a|]]", "<[[>{link a}<|]]>"), ("[[a#b|c]]", "<[[><a#b><|>{link c}<]]>"),
+        ("[[a b]] [[a|c]] [[]]", "<[[>{link a b}<]]> <[[><a><|>{link c}<]]> [[]]"), ("[[a|]]", "<[[>{link a}<|]]>"), ("[[a#b|c]]", "<[[><a#b><|>{link c}<]]>"), ("![[a]]", "<![[>{link+picture a}<]]>"), ("a ![[b|c]]", "a <![[><b><|>{link+picture c}<]]>"),
         ("<https://a.b/c> <a>", "<<>{link https://a.b/c}<>> <a>"),
         ("(see https://a.b/c_d_(e)), www.f.g.", "(see https://a.b/c_d_(e)), www.f.g."),
         ("xhttps://a https://", "xhttps://a https://"),
@@ -133,7 +133,7 @@ test "enter goes on with a list, and ends it" {
 test "a link says where it leads" {
     let cases = [
         ("[a](b) c", "b"), ("[a *b*](/c(d) \"e\")", "/c(d)"), ("[a](<b c> 'd')", "b c"), ("[a]( b\\)c )", "b\\)c"), ("[a]()", ""), ("[a](<>)", ""),
-        ("[[a b]]", "a b"), ("[[a|c]]", "a"), ("[[a\\|c]]", "a"), ("[[|c]]", "|c"), ("<https://a.b/c>", "https://a.b/c"), ("![a](b.png)", "b.png"),
+        ("[[a b]]", "a b"), ("[[a|c]]", "a"), ("[[a\\|c]]", "a"), ("[[|c]]", "|c"), ("![[a b#c|d]]", "a b#c"), ("<https://a.b/c>", "https://a.b/c"), ("![a](b.png)", "b.png"),
         ("[![a](b)](c)", "b"), ("- [ ] [a](b)", "b"), ("# [[a]]", "a"), ("**[a](b)**", "b"),
     ]
     for (text, target) in cases {
