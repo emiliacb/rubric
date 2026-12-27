@@ -30,7 +30,7 @@ function drawPart({ text, style }, names, isWords) {
 }
 
 /** Its place is kept before it arrives. If nobody says its size, it is one of 16 by 9 where the picture fits whole. */
-function drawPicture({ src, width, height }, words, onFail) {
+export function drawPicture({ src, width, height }, words, onFail) {
   const picture = document.createElement("img");
   picture.alt = words;
   picture.draggable = false;
