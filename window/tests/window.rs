@@ -906,6 +906,7 @@ fn a_file_that_is_dropped_is_written_where_it_falls() {
     assert_eq!(person.note(), ("one two\nthree".into(), 13, 13));
     // If the field takes none, they are of the app.
     person.window.state_mut().given = None;
+    person.window.state_mut().dropped = 0;
     person.window.runtime_mut().drop_files(vec!["/x/c.png".into()], Some((22.0, middle)));
     person.window.step_frames(3).unwrap();
     assert_eq!(person.window.state_mut().dropped, 1);
