@@ -394,6 +394,27 @@ test("a core that breaks keeps the plugins, and a bad manifest is told", async (
   for (const one of ["null", "{}", '{ name: "x" }', '{ name: 7, address: "/x" }', '{ name: "x", address: "/x", complete: 7 }']) expect(await why(one)).not.toBe("");
 });
 
+test("a list goes away when something is composed or another question starts", async () => {
+  await startOptions("");
+  await browser.type("[[a");
+  await answer(1, [{ title: "note-a" }]);
+  expect(await options()).toEqual(["> note-a"]);
+  await browser.type("bc");
+  expect(await options()).toEqual([]);
+  await browser.key("enter");
+  expect(await both()).toEqual(["[[abc\n", "[[abc\n"]);
+  await startOptions("");
+  await browser.type("[[");
+  await answer(0, [{ title: "a" }]);
+  await browser.cdp("Input.imeSetComposition", { text: "ni", selectionStart: 2, selectionEnd: 2 });
+  expect(await options()).toEqual([]);
+  await browser.value('document.querySelector(".rubric-options > div").click()');
+  await browser.cdp("Input.insertText", { text: "你" });
+  await browser.value(FRAME);
+  expect(await both()).toEqual(["[[你", "[[你"]);
+  expect(await browser.errors).toEqual([]);
+});
+
 test("what is composed is not asked until it ends, and the list goes away with the note", async () => {
   await startOptions("");
   await browser.type("[[");

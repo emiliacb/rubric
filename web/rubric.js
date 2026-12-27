@@ -193,6 +193,7 @@ export class Editor {
       this.#take();
       this.#enter();
       this.#composing = true;
+      this.#options.close();
       root.classList.remove("empty");
       const { from, to } = this.#selected();
       const parts = new Set(this.#lines.slice(from, to + 1).map((line) => line.parentNode));

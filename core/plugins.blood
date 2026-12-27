@@ -50,15 +50,16 @@ priv fn completes_of(manifest: [u8]) -> Vec<Complete> fails { Wrong } {
     let fields = fields_of(manifest)?
     if fields.len() < 2 || fields.len() % 3 != 2 || fields[0].is_empty() { fail Wrong { why: "it needs a name and an address" } }
     let address = fields[1].view_of()
-    let is_own = std.bytes.starts_with(address, "/") && !std.bytes.starts_with(address, "//")
-    if !is_own && !std.bytes.starts_with(address, "http://") && !std.bytes.starts_with(address, "https://") { fail Wrong { why: "its address does not start with / or https://" } }
+    // A browser reads "/\\x" as "//x", which is another host.
+    if !is_path(address) && !std.bytes.starts_with(address, "http://") && !std.bytes.starts_with(address, "https://") { fail Wrong { why: "its address does not start with / or https://" } }
     let out: Vec<Complete> = []
     let i: u64 = 2
     while i < fields.len() {
         let route = fields[i + 2].view_of()
         if fields[i].is_empty() { fail Wrong { why: "it completes something without `starts`" } }
         if !std.bytes.starts_with(route, "GET ") || !is_path(route[4..route.len()]) { fail Wrong { why: "a route is not as GET /find?q=" } }
-        let path = copy_of(address)
+        let size = address.len()
+        let path = copy_of(if address[size - 1] == '/' { address[..size - 1] } else { address })
         path.push_bytes(route[4..route.len()])
         out.push(Complete { starts: copy_of(fields[i].view_of()), ends: copy_of(fields[i + 1].view_of()), path: move path })
         i += 3
