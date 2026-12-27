@@ -19,6 +19,9 @@ struct Ui {
     asked: Vec<(u64, String)>,
     /// What the plugin answers at once.
     answer: Option<&'static str>,
+    /// Enter sends what is written, if there is something.
+    sends: bool,
+    sent: Vec<String>,
 }
 
 impl HasField for Ui {
@@ -37,6 +40,15 @@ impl HasField for Ui {
     fn link_pressed(&mut self, link: &str, _: &mut Tx) {
         self.links.push(link.into());
     }
+    fn enter_pressed(&mut self, tx: &mut Tx) -> bool {
+        let text = self.field.note.text();
+        if !self.sends || text.is_empty() {
+            return false;
+        }
+        self.sent.push(text);
+        self.field.open("", tx);
+        true
+    }
     fn request(&mut self, number: u64, method: &str, path: &str, body: &str, tx: &mut Tx) {
         assert_eq!((method, body), ("GET", ""));
         self.asked.push((number, path.into()));
@@ -50,7 +62,9 @@ impl HasField for Ui {
 fn page(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     let field = view(ui, cx);
     let Some(key) = ui.field.scroller.clone() else {
-        return rune::col().w_full().h_full().child(rune::el().w_full().grow(1.0).child(field)).children(options::options(ui, cx));
+        let place = rune::el().key("place").w_full().child(field);
+        let place = if ui.field.limit.is_none() { place.grow(1.0) } else { place };
+        return rune::col().w_full().h_full().child(place).children(options::options(ui, cx));
     };
     rune::col().key(key).w_full().h_full().scroll(ScrollSpec::default()).child(rune::el().h(100.0)).child(field).child(rune::el().key("end").h(100.0))
 }
@@ -65,7 +79,7 @@ impl Person {
     }
 
     fn with(text: &str, dark: bool) -> Self {
-        let app = App::new(AppSpec::new("test", (800.0, 600.0), || Ui { field: Field::new("note", "", markdown::style), changes: 0, links: Vec::new(), focus: Vec::new(), asked: Vec::new(), answer: None }, page)).on_ime(field::ime::<Ui>);
+        let app = App::new(AppSpec::new("test", (800.0, 600.0), || Ui { field: Field::new("note", "", markdown::style), changes: 0, links: Vec::new(), focus: Vec::new(), asked: Vec::new(), answer: None, sends: false, sent: Vec::new() }, page)).on_ime(field::ime::<Ui>);
         let mut window = HeadlessStepper::new(app, HeadlessStepperConfig { size: Some((800.0, 600.0)), scale: 2.0, dark, ..Default::default() }).unwrap();
         window.state_mut().field = Field::new("note", text, markdown::style);
         window.step_frame().unwrap();
@@ -557,6 +571,71 @@ fn an_app_can_answer_at_once() {
     assert!(person.has_list());
     person.window.update(|_, tx| tx.blur());
     assert!(!person.has_list());
+}
+
+/// A field as the one of a message: it grows up to four lines, and Enter sends.
+fn person_with_message() -> Person {
+    let mut person = person_with_links("");
+    person.window.update(|ui, _| {
+        ui.sends = true;
+        ui.field.limit = Some(4.0 * 27.0);
+        ui.field.hint = "Write a message".into();
+        ui.field.theme.padding = 0.0;
+    });
+    person.window.step_frames(2).unwrap();
+    person
+}
+
+#[test]
+fn a_field_grows_from_one_line_up_to_a_limit() {
+    let mut person = person_with_message();
+    let height = |person: &mut Person| person.window.runtime_mut().find("place").unwrap().1 * 2.0;
+    assert_eq!(height(&mut person), 27.0);
+    person.picture("window-hint.png");
+    person.write("**one**");
+    assert_eq!(height(&mut person), 27.0);
+    person.key("shift+enter");
+    person.write("two");
+    assert_eq!(height(&mut person), 54.0);
+    for _ in 0..4 {
+        person.key("shift+enter");
+        person.write("- more");
+    }
+    assert_eq!(height(&mut person), 108.0);
+    person.window.step_frames(2).unwrap();
+    person.picture("window-message.png");
+    assert_eq!(person.middle_of(5), 108.0 - 13.5);
+    person.key("enter");
+    assert_eq!(height(&mut person), 27.0);
+}
+
+#[test]
+fn the_app_can_take_enter_and_what_was_sent_does_not_come_back() {
+    let mut person = person_with_message();
+    person.key("enter");
+    assert_eq!(person.note().0, "\n");
+    person.key("backspace");
+    person.write("- a");
+    person.key("shift+enter");
+    person.write("b");
+    person.key("enter");
+    assert_eq!(person.window.state_mut().sent, ["- a\nb"]);
+    assert_eq!(person.note(), (String::new(), 0, 0));
+    person.key("cmd+z");
+    person.write("c");
+    assert_eq!(person.note(), ("c".into(), 1, 1));
+    // A list that is seen has the key before the app.
+    person.window.state_mut().answer = Some(r#"[{ "title": "Ann" }]"#);
+    person.write(" @a");
+    person.key("enter");
+    assert_eq!(person.note().0, "c @Ann");
+    person.key("enter");
+    assert_eq!(person.window.state_mut().sent.len(), 2);
+    // What ends a composition is not sent.
+    person.window.runtime_mut().ime(Ime::Preedit("に".into(), None, Vec::new()));
+    person.window.step_frame().unwrap();
+    person.key("enter");
+    assert_eq!(person.window.state_mut().sent.len(), 2);
 }
 
 #[test]
