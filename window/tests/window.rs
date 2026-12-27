@@ -780,7 +780,9 @@ fn what_the_app_writes_in_a_field_can_be_undone() {
 fn a_style_is_given_to_what_is_selected_and_says_that_it_is_on() {
     let mut person = person_with_message();
     person.write("one two");
+    assert!(!person.window.state_mut().field.has_selected());
     person.key("alt+shift+left");
+    assert!(person.window.state_mut().field.has_selected());
     person.window.update(|ui, tx| { field::format(ui, "bold", tx); });
     let field = &person.window.state_mut().field;
     assert_eq!((field.note.text(), field.now().collect::<Vec<_>>()), ("one **two**".into(), vec!["bold"]));

@@ -55,7 +55,7 @@ pub struct Field {
     top: f32,
     pub(crate) width: f32,
     /// Where the cursor was drawn, in the window.
-    pub(crate) cursor: [f32; 4],
+    pub cursor: [f32; 4],
     /// The side where the up and down keys go, while no other key is pressed.
     column: Option<f32>,
 }
@@ -180,6 +180,11 @@ impl Field {
         self.options.close();
         self.note.select(head, head);
         self.changed(tx);
+    }
+
+    /// Whether something is selected and the mouse is not selecting more, so that something can be shown over it.
+    pub fn has_selected(&self) -> bool {
+        self.is_focused && self.held.is_none() && self.composed.is_empty() && !self.note.selected().is_empty()
     }
 
     /// The names of the styles that all that is selected has, as `format` has them.
