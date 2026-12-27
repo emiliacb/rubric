@@ -408,6 +408,81 @@ test("what is composed is not asked until it ends, and the list goes away with t
   expect(await browser.value('document.querySelectorAll(".rubric-options").length')).toBe(0);
 });
 
+/** A field as the one of a message: it grows from one line to four, and Enter sends. */
+const startMessage = (options = "") => browser.value(`(window.sent = [], start("", { hint: "Write a message", onEnter: () => {
+  if (!note.text) return false;
+  sent.push(note.text);
+  editor.open("");
+  return true;
+}, ${options} }).then(() => { document.querySelector("#note").style.cssText = "height: auto; max-height: 108px; padding: 0; line-height: 27px; width: 300px"; return ${FRAME}; }))`);
+const height = () => browser.value('document.querySelector("#note").offsetHeight');
+
+test("a field grows from one line up to a limit, and the cursor stays seen", async () => {
+  await startMessage();
+  expect(await height()).toBe(27);
+  await browser.type("one");
+  expect(await height()).toBe(27);
+  await browser.type("\ntwo");
+  expect(await height()).toBe(54);
+  await browser.type("\n3\n4\n5\n6");
+  await browser.value(FRAME);
+  expect(await height()).toBe(108);
+  const [top, bottom, low, high] = await browser.value('(() => { const box = document.querySelector("#note").getBoundingClientRect(); const cursor = getSelection().getRangeAt(0).getClientRects()[0]; return [box.top, box.bottom, cursor.top, cursor.bottom]; })()');
+  expect(low).toBeGreaterThanOrEqual(top);
+  expect(high).toBeLessThanOrEqual(bottom);
+  await browser.key("cmd+a");
+  await browser.key("backspace");
+  expect(await height()).toBe(27);
+});
+
+test("the program can take Enter, and what was sent does not come back", async () => {
+  await startMessage('request: async () => [{ title: "Ann" }]');
+  await browser.key("enter");
+  expect((await note()).text).toBe("\n");
+  await browser.key("backspace");
+  await browser.type("- a\nb");
+  await browser.key("enter");
+  expect(await browser.value("sent")).toEqual(["- a\nb"]);
+  expect(await both()).toEqual(["", ""]);
+  await browser.key("cmd+z");
+  await browser.type("c");
+  expect(await both()).toEqual(["c", "c"]);
+  // What ends a composition is not sent.
+  await browser.compose(["に", "日"]);
+  expect(await browser.value("sent.length")).toBe(1);
+  await browser.key("enter");
+  expect(await browser.value("sent")).toEqual(["- a\nb", "c日"]);
+  // A list that is seen has the key before the program.
+  await browser.value(`editor.addPlugin(${JSON.stringify(LINKS)})`);
+  await browser.type("@a");
+  await browser.value(FRAME);
+  await browser.key("enter");
+  expect(await both()).toEqual(["@Ann", "@Ann"]);
+  await browser.key("enter");
+  expect((await browser.value("sent")).at(-1)).toBe("@Ann");
+  expect(await browser.errors).toEqual([]);
+});
+
+test("a hint is seen while there is no text", async () => {
+  await startMessage();
+  const hint = () => browser.value('getComputedStyle(document.querySelector("#note"), "::before").content');
+  expect(await hint()).toBe('"Write a message"');
+  await browser.cdp("Input.imeSetComposition", { text: "n", selectionStart: 1, selectionEnd: 1 });
+  expect(await hint()).toBe("none");
+  await browser.cdp("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
+  await browser.value(FRAME);
+  expect(await hint()).toBe('"Write a message"');
+  await browser.type("a");
+  expect(await hint()).toBe("none");
+  await browser.key("backspace");
+  expect(await hint()).toBe('"Write a message"');
+  await browser.type("\n");
+  expect(await hint()).toBe("none");
+  await browser.value('editor.open(""), editor.hint = "Other"');
+  expect(await hint()).toBe('"Other"');
+  expect(await both()).toEqual(["", ""]);
+});
+
 test("the files that are built are enough", async () => {
   const seen = await browser.value(`(async () => {
     const { createEditor } = await import("/dist/rubric.js");

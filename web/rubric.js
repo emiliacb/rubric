@@ -67,17 +67,18 @@ function pastHidden(line, at) {
 }
 
 /**
- * @param {{ core: string | URL | WebAssembly.Module, text?: string, marks?: boolean, onChange?: () => void, onLink?: (text: string) => void, picture?: (address: string) => { src: string, width?: number, height?: number } | string | null, request?: (method: string, path: string, body: unknown) => Promise<unknown> }} options
- * `core` is rubric.wasm or its address, and with `marks` they are always seen. `onLink` gets the address of a link that is pressed, or the words between "[[" and "]]". `picture` says what is loaded for the address of a picture; without it none is. `request` asks a plugin and answers the JSON that it gives.
+ * @param {{ core: string | URL | WebAssembly.Module, text?: string, marks?: boolean, onChange?: () => void, onEnter?: () => boolean, hint?: string, onLink?: (text: string) => void, picture?: (address: string) => { src: string, width?: number, height?: number } | string | null, request?: (method: string, path: string, body: unknown) => Promise<unknown> }} options
+ * `core` is rubric.wasm or its address, and with `marks` they are always seen. `onEnter` answers whether the program took the key, as to send, and `hint` is seen while there is no text. `onLink` gets the address of a link that is pressed, or the words between "[[" and "]]". `picture` says what is loaded for the address of a picture; without it none is. `request` asks a plugin and answers the JSON that it gives.
  */
-export async function createEditor(root, { core, text = "", marks = false, onChange = () => {}, onLink = null, picture = () => null, request = async () => [] }) {
+export async function createEditor(root, { core, text = "", marks = false, onChange = () => {}, onEnter = () => false, hint = "", onLink = null, picture = () => null, request = async () => [] }) {
   const module = core instanceof WebAssembly.Module ? core : await WebAssembly.compileStreaming(fetch(core));
-  return new Editor(root, new Note(module, text), { marks, onChange, onLink, picture, request });
+  return new Editor(root, new Note(module, text), { marks, onChange, onEnter, hint, onLink, picture, request });
 }
 
 export class Editor {
   #root;
   #onChange;
+  #onEnter;
   #onLink;
   #pictureOf;
   /** The addresses of the pictures that did not arrive. They are seen as links. */
@@ -105,10 +106,11 @@ export class Editor {
   #stop = new AbortController();
   #options;
 
-  constructor(root, note, { marks, onChange, onLink, picture, request }) {
+  constructor(root, note, { marks, onChange, onEnter, hint, onLink, picture, request }) {
     this.#root = root;
     this.#marks = marks;
     this.#onChange = onChange;
+    this.#onEnter = onEnter;
     this.#onLink = onLink;
     this.#pictureOf = picture;
     this.note = note;
@@ -125,6 +127,7 @@ export class Editor {
     root.contentEditable = "true";
     root.role = "textbox";
     root.ariaMultiLine = "true";
+    this.hint = hint;
     this.#drawAll();
     this.#dress();
     const on = (target, type, does) => target.addEventListener(type, does, { signal: this.#stop.signal });
@@ -188,6 +191,7 @@ export class Editor {
       this.#take();
       this.#enter();
       this.#composing = true;
+      root.classList.remove("empty");
       const { from, to } = this.#selected();
       const parts = new Set(this.#lines.slice(from, to + 1).map((line) => line.parentNode));
       this.#before = { from, to, parts: [...root.children], lines: new Map([...parts].map((part) => [part, new Map([...part.children].map((line) => [line, [...line.childNodes]]))])) };
@@ -198,6 +202,24 @@ export class Editor {
   close() {
     this.#stop.abort();
     this.#root.contentEditable = "false";
+  }
+
+  /** Another text, as when a message was sent: nothing of the one before can be undone. `onChange` is not called. */
+  open(text) {
+    if (this.#composing) this.#restore();
+    this.note.open(text);
+    this.#options.close();
+    this.#drawAll();
+    if (document.activeElement === this.#root) this.#show();
+    else this.#dress();
+  }
+
+  get hint() {
+    return this.#root.dataset.hint;
+  }
+
+  set hint(hint) {
+    this.#root.dataset.hint = this.#root.ariaPlaceholder = hint;
   }
 
   /** Whether the marks are always seen. */
@@ -282,6 +304,7 @@ export class Editor {
   /** Draws the styles of the lines that are seen, and hides their marks or shows them. */
   #dress() {
     const { note } = this;
+    this.#root.classList.toggle("empty", !this.#composing && note.lines.length === 1 && !note.lines[0].text);
     if (this.#marks) this.#near = [0, 0xffff_ffff];
     else if (document.activeElement !== this.#root) this.#near = null;
     else if (!this.#pressing) this.#near = [note.anchor, note.head];
@@ -524,7 +547,9 @@ export class Editor {
     if (type === "historyUndo") this.#draw(note.undo());
     else if (type === "historyRedo") this.#draw(note.redo());
     else if (type.startsWith("delete")) this.#draw(note.erase(/Line/.test(type) ? LINE : /Word/.test(type) ? WORD : LETTER, type.endsWith("Forward")));
-    else if (type === "insertParagraph") this.#draw(note.enter());
+    else if (type === "insertParagraph") {
+      if (!this.#onEnter()) this.#draw(note.enter());
+    }
     else {
       const text = type === "insertLineBreak" ? "\n" : event.data ?? event.dataTransfer?.getData("text/plain");
       if (type.startsWith("insert") && text) this.#draw(note.insert(text));

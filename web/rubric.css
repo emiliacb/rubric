@@ -14,9 +14,19 @@
   overflow-wrap: anywhere;
 }
 
-.rubric > div {
+/* The only part is always drawn, so a small field has its own height from the start. */
+.rubric > div:not(:only-child) {
   content-visibility: auto;
   contain-intrinsic-size: auto 100lh;
+}
+
+/* It takes no place, so the cursor and the text are where they would be without it. */
+.rubric.empty::before {
+  content: attr(data-hint);
+  float: left;
+  height: 0;
+  color: var(--rubric-quiet);
+  pointer-events: none;
 }
 
 .rubric .hidden {
