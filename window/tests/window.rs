@@ -27,6 +27,8 @@ struct Ui {
     is_low: bool,
     /// The number and the names of the pictures that were given, if the app takes them.
     given: Option<Vec<(u64, String)>>,
+    /// How many files the page around the field got.
+    dropped: usize,
 }
 
 impl HasField for Ui {
@@ -77,7 +79,7 @@ impl HasField for Ui {
 fn page(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     let field = view(ui, cx);
     let Some(key) = ui.field.scroller.clone() else {
-        let place = rune::el().key("place").w_full().child(field);
+        let place = rune::el().key("place").w_full().on_drop_files(|ui: &mut Ui, paths, _| ui.dropped += paths.len()).child(field);
         let place = if ui.field.limit.is_none() { place.grow(1.0) } else { place };
         let above = ui.is_low.then(|| rune::el().grow(1.0));
         return rune::col().w_full().h_full().children(above).child(place).children(options::options(ui, cx));
@@ -95,7 +97,7 @@ impl Person {
     }
 
     fn with(text: &str, dark: bool) -> Self {
-        let app = App::new(AppSpec::new("test", (800.0, 600.0), || Ui { field: Field::new("note", "", markdown::style), changes: 0, links: Vec::new(), focus: Vec::new(), asked: Vec::new(), answer: None, sends: false, sent: Vec::new(), is_low: false, given: None }, page)).on_ime(field::ime::<Ui>);
+        let app = App::new(AppSpec::new("test", (800.0, 600.0), || Ui { field: Field::new("note", "", markdown::style), changes: 0, links: Vec::new(), focus: Vec::new(), asked: Vec::new(), answer: None, sends: false, sent: Vec::new(), is_low: false, given: None, dropped: 0 }, page)).on_ime(field::ime::<Ui>);
         let mut window = HeadlessStepper::new(app, HeadlessStepperConfig { size: Some((800.0, 600.0)), scale: 2.0, dark, ..Default::default() }).unwrap();
         window.state_mut().field = Field::new("note", text, markdown::style);
         window.step_frame().unwrap();
@@ -902,6 +904,11 @@ fn a_file_that_is_dropped_is_written_where_it_falls() {
     person.window.runtime_mut().drop_files(vec!["/x/d.png".into()], Some((22.0, middle)));
     person.window.step_frames(3).unwrap();
     assert_eq!(person.note(), ("one two\nthree".into(), 13, 13));
+    // If the field takes none, they are of the app.
+    person.window.state_mut().given = None;
+    person.window.runtime_mut().drop_files(vec!["/x/c.png".into()], Some((22.0, middle)));
+    person.window.step_frames(3).unwrap();
+    assert_eq!(person.window.state_mut().dropped, 1);
 }
 
 #[test]

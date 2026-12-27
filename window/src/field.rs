@@ -791,6 +791,7 @@ pub fn view<S: HasField>(state: &S, cx: &mut Cx<S>) -> El {
         .on_drag(dragged::<S>)
         .on_pointer_move_local(peek::moved::<S>)
         .on_drop_files(|state: &mut S, paths, tx| given::dropped(paths, state, tx))
+        .accepts_drag(|state: &S, _| state.takes_pictures())
         .accepts_files(given::is_picture)
         .child(rune::col().w_full().child(rows).children(hint).children(peek::rest::<S>(field)))
 }
