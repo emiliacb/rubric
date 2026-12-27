@@ -1,7 +1,6 @@
 /** What the plugins complete: it asks them for what is being written, and shows what they answer in a list beside the cursor. */
-const WAIT = 5000;
-/** The colors that the program gave to the note, and the list has too. */
-const COLORS = ["accent", "back", "fill", "line", "quiet"].map((name) => `--rubric-${name}`);
+import { ask } from "./ask.js";
+import { dressAs, placeBeside } from "./float.js";
 
 let lists = 0;
 
@@ -52,7 +51,7 @@ export class Options {
   }
 
   add(manifest) {
-    this.#plugins.push(this.#note.manifestOf(manifest));
+    this.#plugins.push(manifest);
   }
 
   close() {
@@ -85,14 +84,9 @@ export class Options {
   async #ask(path) {
     const number = ++this.#number;
     let options = [];
-    let timer;
     try {
-      const late = new Promise((_, fail) => { timer = setTimeout(() => fail(new Error("it took too long")), WAIT); });
-      options = this.#note.optionsOf(await Promise.race([this.#request("GET", path, null), late]));
-    } catch (error) {
-      console.warn(`A plugin did not answer ${path}: ${error?.message}`);
-    }
-    clearTimeout(timer);
+      options = this.#note.optionsOf(await ask(this.#request, path));
+    } catch {}
     if (number !== this.#number) return;
     if (options.length) this.#show(options);
     else this.#hide();
@@ -114,10 +108,7 @@ export class Options {
       }
       return option;
     }));
-    if (!this.#list.isConnected) this.#root.after(this.#list);
-    const style = getComputedStyle(this.#root);
-    for (const name of COLORS) this.#list.style.setProperty(name, style.getPropertyValue(name));
-    this.#list.style.font = style.font;
+    dressAs(this.#root, this.#list);
     this.#list.showPopover();
     this.#root.setAttribute("aria-controls", this.#list.id);
     this.#select(0);
@@ -141,15 +132,10 @@ export class Options {
     this.#root.setAttribute("aria-activedescendant", option.id);
   }
 
-  /** Below the line of the cursor, or above it if it does not fit. */
   #place() {
     if (!this.#options.length) return;
     const cursor = this.#cursor();
-    if (!cursor) return;
-    const { offsetWidth: width, offsetHeight: height } = this.#list;
-    const isAbove = cursor.bottom + height > innerHeight && cursor.top > height;
-    this.#list.style.left = `${Math.max(0, Math.min(cursor.left, innerWidth - width))}px`;
-    this.#list.style.top = `${isAbove ? cursor.top - height : cursor.bottom}px`;
+    if (cursor) placeBeside(this.#list, cursor);
   }
 
   /** Answers whether the key was for the list. */

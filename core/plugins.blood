@@ -1,4 +1,4 @@
-/// The space where a plugin completes what is written. A plugin is a manifest with its address and what starts its questions, and the program that has the note does each request.
+/// The spaces where a plugin completes what is written and gives the card of a link. A plugin is a manifest with its address and what starts its questions, and the program that has the note does each request.
 /// A manifest and an answer come as fields, with `BETWEEN` after each one: who calls reads their JSON, and what they say is checked here.
 namespace rubric
 
@@ -50,7 +50,7 @@ priv fn completes_of(manifest: [u8]) -> Vec<Complete> fails { Wrong } {
     let fields = fields_of(manifest)?
     if fields.len() < 2 || fields.len() % 3 != 2 || fields[0].is_empty() { fail Wrong { why: "it needs a name and an address" } }
     let address = fields[1].view_of()
-    // A browser reads "/\\x" as "//x", which is another host.
+    // Without it a slash and a backslash, or a tab, would name another host in a browser.
     if !is_path(address) && !std.bytes.starts_with(address, "http://") && !std.bytes.starts_with(address, "https://") { fail Wrong { why: "its address does not start with / or https://" } }
     let out: Vec<Complete> = []
     let i: u64 = 2
@@ -118,16 +118,31 @@ priv fn hex(n: u8) -> u8 { if n < 10 { '0' + n } else { 'A' + n - 10 } }
 pub fn Note.question(n: Note, manifest: [u8]) -> Option<std.bytes.Bytes> {
     let completes = completes_of(manifest) ?? return .None
     let .Some(asked) = ask(n, completes) else { return .None }
-    let path = copy_of(completes[asked.index].path.view_of())
-    for i in asked.words..n.head {
-        let c = n.text.byte(i)
+    .Some(with_words(completes[asked.index].path, n.text.view_range(asked.words, n.head)))
+}
+
+/// The path that is asked for the card of the link that a place touches, if the link or its address starts as one of the manifest. That one comes as what it completes does, with no `ends`.
+pub fn Note.card(n: Note, at: u64, manifest: [u8], finder: Finder) -> Option<std.bytes.Bytes> {
+    let cards = completes_of(manifest) ?? return .None
+    let .Some(link) = n.link_at(at, finder) else { return .None }
+    let target = n.text.view_range(link.target_from, link.target_to)
+    for card in cards {
+        let starts = card.starts.view_of()
+        if std.bytes.starts_with(target, starts) || std.bytes.starts_with(n.text.view_range(link.from, link.to), starts) { return .Some(with_words(card.path, target)) }
+    }
+    .None
+}
+
+priv fn with_words(start: std.bytes.Bytes, words: [u8]) -> std.bytes.Bytes {
+    let path = copy_of(start.view_of())
+    for c in words {
         if std.text.is_ascii_alnum(c) || c is '-' | '_' | '.' | '~' { path.push_byte(c) } else {
             path.push_byte('%')
             path.push_byte(hex(c / 16))
             path.push_byte(hex(c % 16))
         }
     }
-    .Some(path)
+    path
 }
 
 /// How many options of an answer are shown. Its fields are the title, the text and what is written of each one. It is nothing if any of them is wrong.

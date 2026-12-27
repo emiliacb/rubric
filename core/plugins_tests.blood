@@ -62,6 +62,17 @@ test "the path of a question never names another host" {
     }
 }
 
+test "a card is asked for the link that a place touches" {
+    let manifest = fields("x|/x|(n||GET /note?of=|http||GET /page?of=")
+    let n = note("a (n b)\n(http://é)\n(c)")
+    let cases: [(u64, str); 5] = [(0, ""), (2, "/x/note?of=n%20b"), (7, "/x/note?of=n%20b"), (12, "/x/page?of=http%3A%2F%2F%C3%A9"), (21, "")]
+    for (at, path) in cases {
+        let asked = n.card(at, manifest.view_of(), blocks()) ?? std.bytes.Bytes.new()
+        assert std.bytes.eq(asked.view_of(), path)
+    }
+    assert n.card(2, fields("x|x").view_of(), blocks()) is .None
+}
+
 test "a bad manifest says why" {
     for one in [MADE_UP, "x|https://x.org/a"] { assert why_not(fields(one).view_of()) is .None }
     let cases = [

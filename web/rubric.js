@@ -1,6 +1,8 @@
 /** The editor in a page. The browser gives the cursor, the selection and what the keyboard composes; the core has the text, and what is seen is drawn again from it. */
 import { ALL, LETTER, LINE, Note, WORD } from "./note.js";
+import { Cards } from "./cards.js";
 import { Options } from "./options.js";
+import { Peek } from "./peek.js";
 
 const PART = 100; // lines drawn together, so the browser skips the ones that are not seen
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -41,6 +43,10 @@ function drawPicture({ src, width, height }, words, onFail) {
   return picture;
 }
 
+function picturesOf(data) {
+  return [...data.files].filter(({ type }) => type.startsWith("image/"));
+}
+
 /** The text of a line where a place is, and the place in it. It is never one that is hidden, where a cursor cannot be. */
 function textAt(line, at) {
   const texts = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
@@ -74,12 +80,12 @@ function pastHidden(line, at) {
 }
 
 /**
- * @param {{ core: string | URL | WebAssembly.Module, text?: string, marks?: boolean, onChange?: () => void, onEnter?: () => boolean, hint?: string, onLink?: (text: string) => void, picture?: (address: string) => { src: string, width?: number, height?: number } | string | null, request?: (method: string, path: string, body: unknown) => Promise<unknown> }} options
- * `core` is rubric.wasm or its address, and with `marks` they are always seen. `onEnter` answers whether the program took the key, as to send, and `hint` is seen while there is no text. `onLink` gets the address of a link that is pressed, or the words between "[[" and "]]". `picture` says what is loaded for the address of a picture; without it none is. `request` asks a plugin and answers the JSON that it gives.
+ * @param {{ core: string | URL | WebAssembly.Module, text?: string, marks?: boolean, onChange?: () => void, onEnter?: () => boolean, hint?: string, onLink?: (text: string) => void, picture?: (address: string) => { src: string, width?: number, height?: number } | string | null, onPictures?: (pictures: File[]) => string | null | Promise<string | null>, request?: (method: string, path: string, body: unknown) => Promise<unknown> }} options
+ * `core` is rubric.wasm or its address, and with `marks` they are always seen. `onEnter` answers whether the program took the key, as to send, and `hint` is seen while there is no text. `onLink` gets the address of a link that is pressed, or the words between "[[" and "]]". `picture` says what is loaded for the address of a picture; without it none is. `onPictures` gets the pictures that are pasted or dropped, and answers what is written for them, at once or later. `request` asks a plugin and answers the JSON that it gives.
  */
-export async function createEditor(root, { core, text = "", marks = false, onChange = () => {}, onEnter = () => false, hint = "", onLink = null, picture = () => null, request = async () => [] }) {
+export async function createEditor(root, { core, text = "", marks = false, onChange = () => {}, onEnter = () => false, hint = "", onLink = null, picture = () => null, onPictures = null, request = async () => [] }) {
   const module = core instanceof WebAssembly.Module ? core : await WebAssembly.compileStreaming(fetch(core));
-  return new Editor(root, new Note(module, text), { marks, onChange, onEnter, hint, onLink, picture, request });
+  return new Editor(root, new Note(module, text), { marks, onChange, onEnter, hint, onLink, picture, onPictures, request });
 }
 
 export class Editor {
@@ -90,6 +96,7 @@ export class Editor {
   #isHeld = false;
   #onLink;
   #pictureOf;
+  #onPictures;
   /** The addresses of the pictures that did not arrive. They are seen as links. */
   #failed = new Set();
   /** The link that the mouse is pressing. */
@@ -114,14 +121,17 @@ export class Editor {
   #dragging = false;
   #stop = new AbortController();
   #options;
+  #cards;
+  #peek;
 
-  constructor(root, note, { marks, onChange, onEnter, hint, onLink, picture, request }) {
+  constructor(root, note, { marks, onChange, onEnter, hint, onLink, picture, onPictures, request }) {
     this.#root = root;
     this.#marks = marks;
     this.#onChange = onChange;
     this.#onEnter = onEnter;
     this.#onLink = onLink;
     this.#pictureOf = picture;
+    this.#onPictures = onPictures;
     this.note = note;
     this.#options = new Options(root, note, {
       request,
@@ -132,6 +142,14 @@ export class Editor {
       },
       signal: this.#stop.signal,
     });
+    this.#cards = new Cards(note, {
+      request,
+      picture,
+      onNone: () => {
+        if (!this.#composing) this.#dress();
+      },
+    });
+    this.#peek = new Peek(root, { linkOf: (event) => this.#peekOf(event), cards: this.#cards, onLink, signal: this.#stop.signal });
     root.classList.add("rubric");
     root.contentEditable = "true";
     root.role = "textbox";
@@ -166,7 +184,10 @@ export class Editor {
     on(root, "click", (event) => {
       const link = this.#link;
       this.#link = null;
-      if (link && event.detail < 2 && this.#linkOf(event)?.from === link.from) this.#onLink(link.text);
+      if (!link || event.detail > 1 || this.#linkOf(event)?.from !== link.from) return;
+      const peek = event.pointerType === "touch" && this.#peekOf(event);
+      if (peek) this.#peek.open({ ...peek, stays: true });
+      else this.#onLink(link.text);
     });
     on(root, "contentvisibilityautostatechange", ({ target, skipped }) => {
       // Chrome says it of every new part, also of the ones that are seen, so then it is measured.
@@ -194,7 +215,16 @@ export class Editor {
       this.#dragging = this.#pressing = false;
       this.#dress();
     });
+    on(root, "dragover", (event) => {
+      if (event.dataTransfer.types.includes("Files")) event.preventDefault(); // without it the browser opens the file
+    });
     on(root, "drop", (event) => this.#drop(event));
+    on(root, "paste", (event) => {
+      const { clipboardData } = event;
+      // Office copies a text with its styles and a picture of it. A file comes with its name as a text.
+      const isText = clipboardData.getData("text/plain") && clipboardData.getData("text/html");
+      if (!isText && this.#give(clipboardData)) event.preventDefault();
+    });
     on(root, "compositionstart", () => {
       this.#recover();
       this.#take();
@@ -244,7 +274,11 @@ export class Editor {
 
   /** Adds a plugin by its manifest, or throws why it cannot be used. */
   addPlugin(manifest) {
-    this.#options.add(manifest);
+    const { complete = [], card = [] } = manifest;
+    const [options, cards] = [complete, card].map((space) => this.note.manifestOf(manifest, space));
+    this.#options.add(options);
+    this.#cards.add(cards);
+    this.#dress();
   }
 
   /** Writes a text where the one between two bytes was, and leaves the cursor after it. */
@@ -256,6 +290,12 @@ export class Editor {
   #byteOf(node, offset) {
     const place = this.#placeOf(node, offset);
     return place && this.note.byteOf(place);
+  }
+
+  /** The byte that is at a point of the window, or null if none of the note is. */
+  #byteAt(x, y) {
+    const { offsetNode, offset } = document.caretPositionFromPoint(x, y) ?? {};
+    return this.#byteOf(offsetNode, offset);
   }
 
   #placeOf(node, offset) {
@@ -306,15 +346,31 @@ export class Editor {
 
   /** The link that the mouse opens: one where the cursor is not, or any with the command key. With alt the cursor goes in it. */
   #linkOf({ target, clientX, clientY, button, altKey, shiftKey, ctrlKey, metaKey }) {
+    if (this.#onLink && !button && target.classList.contains("rubric-card")) {
+      const { line } = this.#placeOf(target.parentNode, 0);
+      const { text } = this.note.lines[line];
+      return this.note.linkAt(this.note.byteOf({ line, at: text.length - text.trimStart().length }) + 1);
+    }
     // A link always has a style, so it is never a text alone in its line.
     if (!this.#onLink || button || altKey || shiftKey || target.parentNode?.parentNode?.parentNode !== this.#root) return null;
-    const { offsetNode, offset } = document.caretPositionFromPoint(clientX, clientY) ?? {};
-    const byte = this.#byteOf(offsetNode, offset);
+    const byte = this.#byteAt(clientX, clientY);
     const link = byte === null ? null : this.note.linkAt(byte);
     if (!link || (isMac ? metaKey : ctrlKey)) return link;
     const [from, to] = [this.note.anchor, this.note.head].sort((a, b) => a - b);
     const isInside = document.activeElement === this.#root && from <= link.to && to >= link.from;
     return this.#marks || isInside ? null : link;
+  }
+
+  /** The link under the mouse that has a card which is not in its line. */
+  #peekOf({ target, clientX, clientY }) {
+    if (this.#marks || this.#composing || this.#cards.isEmpty || !this.#root.contains(target) || target.parentNode?.parentNode?.parentNode !== this.#root) return null;
+    if (target.parentNode.querySelector(":scope > .rubric-card")) return null;
+    const byte = this.#byteAt(clientX, clientY);
+    const link = byte === null ? null : this.note.linkAt(byte);
+    const path = link && this.#cards.pathOf(byte, false);
+    if (!path) return null;
+    const { left, top, bottom } = target.getBoundingClientRect();
+    return { ...link, path, left, top, bottom };
   }
 
   /** Draws the styles of the lines that are seen, and hides their marks or shows them. */
@@ -357,7 +413,8 @@ export class Editor {
     const names = (bits) => this.note.styles.filter((_, i) => bits & 1 << i).map((name) => `rubric-${name}`).join(" ");
     const isWords = (bits) => !["fence", "code", "mark"].some((name) => bits & 1 << this.note.styles.indexOf(name));
     const pictures = this.#picturesIn(index, parts);
-    const key = `${style} ${parts.map((part) => `${part.text.length} ${part.style}`)} ${pictures.map(({ text }) => text)}`;
+    const card = this.#cardIn(index, parts);
+    const key = `${card?.path} ${style} ${parts.map((part) => `${part.text.length} ${part.style}`)} ${pictures.map(({ text }) => text)}`;
     const old = this.#looks.get(line);
     const isNew = old ? old !== key : style || parts.some((part) => part.style);
     if (isNew) {
@@ -371,6 +428,7 @@ export class Editor {
           if (!this.#composing) this.#dress();
         }));
       }
+      if (card) line.append(this.#cards.draw(card.path, card.text));
     }
     this.#looks.set(line, key);
     for (const [i, { style: has, hides }] of parts.entries()) {
@@ -379,6 +437,20 @@ export class Editor {
     }
     line.classList.toggle("rubric-blank", parts.length > 0 && !pictures.length && parts.every(({ hides }) => hides));
     return isNew;
+  }
+
+  /** The card of a link that is alone in its line. One that is being written has none until the cursor leaves it. */
+  #cardIn(index, parts) {
+    const { note } = this;
+    const [link, picture] = ["link", "picture"].map((name) => 1 << note.styles.indexOf(name));
+    if (this.#marks || this.#cards.isEmpty || !parts.some(({ style }) => style & link) || parts.some(({ style }) => style & picture)) return null;
+    const { text } = note.lines[index];
+    const [from, to] = [text.length - text.trimStart().length, text.trimEnd().length].map((at) => note.byteOf({ line: index, at }));
+    const alone = note.linkAt(from);
+    if (alone?.from !== from || alone.to !== to) return null;
+    const near = this.#near ? [...this.#near].sort((a, b) => a - b) : null;
+    const path = this.#cards.pathOf(from, near && near[0] <= to && near[1] >= from);
+    return path ? { ...alone, path } : null;
   }
 
   /** The pictures of a line that can be loaded, with the first and the last of the parts where each one is written. */
@@ -439,13 +511,41 @@ export class Editor {
     return cursor.getClientRects()[0] ?? focusNode.getBoundingClientRect();
   }
 
+  /** Goes to the end of the row that is seen, or to its start. A sign, as the one of a list, is a box where the browser would stay. */
+  #goToEdge(forward, extend) {
+    const selection = getSelection();
+    let sign = null;
+    for (;;) {
+      selection.modify(extend ? "extend" : "move", forward ? "forward" : "backward", "lineboundary");
+      const before = sign;
+      sign = selection.focusNode.parentElement;
+      const beside = forward ? sign.nextSibling : sign.previousSibling;
+      if (!beside || sign === before || getComputedStyle(sign).display !== "inline-block") break;
+      // Chrome takes the place just beside it as one in it.
+      const { line, at } = this.#placeOf(forward ? beside : sign, 0);
+      const place = textAt(this.#lines[line], forward ? at + 1 : at - 1);
+      if (extend) selection.extend(...place);
+      else selection.collapse(...place);
+    }
+    this.#scroll();
+  }
+
+  /** The card that the cursor meets on its way up or down, where the browser would stop. */
+  #cardBeside(down) {
+    const line = this.#lines[this.note.placeOf(this.note.head).line - (down ? 0 : 1)];
+    return line?.querySelector(":scope > .rubric-card");
+  }
+
   /** Answers false if the browser has to do it, as at the two ends of the note and of what is seen. */
   #goUpOrDown(down, extend) {
     this.#take();
     const { note } = this;
     const cursor = this.#cursor();
     if (!cursor) return false;
-    const y = down ? cursor.bottom + cursor.height / 2 : cursor.top - cursor.height / 2;
+    let y = down ? cursor.bottom + cursor.height / 2 : cursor.top - cursor.height / 2;
+    const card = this.#cardBeside(down)?.getBoundingClientRect();
+    if (card && down && y > card.top - cursor.height / 2) y = card.bottom + cursor.height;
+    if (card && !down && y < card.bottom + cursor.height / 2) y = card.top - cursor.height / 2;
     const { offsetNode, offset } = document.caretPositionFromPoint(this.#column, y) ?? {};
     if (offsetNode === this.#root || offsetNode?.parentNode === this.#root) return false;
     const place = this.#placeOf(offsetNode, offset);
@@ -499,6 +599,14 @@ export class Editor {
   }
 
   #draw(change) {
+    this.#redraw(change);
+    this.#show();
+    if (!change?.added) return;
+    this.#onChange();
+    this.#options.look(true);
+  }
+
+  #redraw(change) {
     if (change?.added) {
       const { first, removed, added } = change;
       const old = this.#lines.slice(first, first + removed);
@@ -515,10 +623,6 @@ export class Editor {
       if (part.childElementCount > PART * 2) part.replaceWith(this.#parts([...part.children]));
       this.#lines = [...this.#lines.slice(0, first), ...lines, ...this.#lines.slice(first + removed)];
     }
-    this.#show();
-    if (!change?.added) return;
-    this.#onChange();
-    this.#options.look(true);
   }
 
   /** What was in the page before something was composed, but the lines that the browser changed have to be drawn again. */
@@ -606,20 +710,35 @@ export class Editor {
       this.#take();
       note.move(isMac && metaKey ? LINE : (isMac ? altKey : ctrlKey) ? WORD : LETTER, key === "ArrowRight", shiftKey);
       this.#show();
-    } else if (isUpOrDown && this.#column === null) {
-      this.#column = this.#cursor()?.left ?? null;
-      this.#isColumnLost = false;
-    } else if (isUpOrDown && this.#isColumnLost && this.#goUpOrDown(key === "ArrowDown", shiftKey)) event.preventDefault();
+    } else if ((key === "Home" || key === "End") && !altKey && !ctrlKey && !metaKey) {
+      event.preventDefault();
+      this.#goToEdge(key === "End", shiftKey);
+    } else if (isUpOrDown) {
+      if (this.#column === null) {
+        this.#column = this.#cursor()?.left ?? null;
+        this.#isColumnLost = false;
+      }
+      const down = key === "ArrowDown";
+      if ((this.#isColumnLost || this.#cardBeside(down)) && this.#goUpOrDown(down, shiftKey)) event.preventDefault();
+    }
   }
 
   /** What is dragged from the note itself is moved. */
   #drop(event) {
     event.preventDefault();
     const { note } = this;
-    const { offsetNode, offset } = document.caretPositionFromPoint(event.clientX, event.clientY) ?? {};
-    let at = this.#byteOf(offsetNode, offset);
+    let at = this.#byteAt(event.clientX, event.clientY);
     const text = this.#dragging ? note.selected : event.dataTransfer.getData("text/plain");
-    if (at === null || !text) return;
+    if (at === null) return;
+    if (!this.#dragging && picturesOf(event.dataTransfer).length) {
+      const [from, to] = [note.anchor, note.head].sort((a, b) => a - b);
+      if (at >= from && at <= to) at = to;
+      note.select(at, at);
+      this.#show();
+      this.#give(event.dataTransfer);
+      return;
+    }
+    if (!text) return;
     if (this.#dragging) {
       const [from, to] = [note.anchor, note.head].sort((a, b) => a - b);
       if (at >= from && at <= to) return;
@@ -629,6 +748,41 @@ export class Editor {
     note.select(at, at);
     this.#draw(note.insert(text));
     this.#root.focus();
+  }
+
+  /** Gives the pictures to the program, and answers whether there was one. What it answers is written where the cursor was, wherever that is by then. */
+  #give(data) {
+    const pictures = picturesOf(data);
+    if (!this.#onPictures || !pictures.length) return false;
+    this.#recover();
+    this.#take();
+    const { anchor, head } = this.note;
+    if (anchor !== head) {
+      const end = Math.max(anchor, head);
+      this.note.select(end, end);
+      this.#show();
+    }
+    this.#write(this.note.wait(), pictures);
+    return true;
+  }
+
+  async #write(place, pictures) {
+    let text = null;
+    try {
+      text = await this.#onPictures(pictures);
+    } catch (error) {
+      console.warn(`A picture was not kept: ${error?.message}`);
+    }
+    while (this.#composing) await new Promise((done) => setTimeout(done, 50));
+    if (this.#stop.signal.aborted) return;
+    const change = this.note.settle(place, text ?? "");
+    if (!change?.added) return;
+    this.#redraw(change);
+    // The keys can be in another part of the page by now.
+    if (document.activeElement === this.#root) this.#show();
+    else this.#dress();
+    this.#onChange();
+    this.#options.look(false);
   }
 
   #copy(event) {

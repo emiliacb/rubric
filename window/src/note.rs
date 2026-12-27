@@ -16,9 +16,12 @@ unsafe extern "C" {
     fn rubric_look(note: u64, first: u32, count: u32, from: u32, to: u32, out: *mut u32, room: usize) -> u32;
     fn rubric_enter(note: u64, out: *mut u32, places: usize) -> u32;
     fn rubric_link(note: u64, at: u32, out: *mut u32, places: usize) -> u32;
+    fn rubric_wait(note: u64) -> u32;
+    fn rubric_settle(note: u64, number: u32, text: *const u8, size: usize, out: *mut u32, places: usize) -> u32;
     fn rubric_styles(out: *mut u8, room: usize) -> u32;
     fn rubric_check(manifest: *const u8, size: usize, out: *mut u8, room: usize) -> u32;
     fn rubric_question(note: u64, manifest: *const u8, size: usize, out: *mut u8, room: usize) -> u32;
+    fn rubric_card(note: u64, at: u32, manifest: *const u8, size: usize, out: *mut u8, room: usize) -> u32;
     fn rubric_options(answer: *const u8, size: usize) -> u32;
     fn rubric_choose(note: u64, manifest: *const u8, length: usize, chosen: *const u8, size: usize, out: *mut u32, places: usize) -> u32;
 }
@@ -82,6 +85,8 @@ fn fields_of<'a>(texts: impl IntoIterator<Item = &'a String>) -> Vec<u8> {
 
 pub struct Note {
     core: u64,
+    /// How many times the note was opened. A place that waits is only of one.
+    opened: u64,
     next_id: u64,
     pub lines: Vec<Line>,
     pub anchor: usize,
@@ -92,7 +97,7 @@ pub struct Note {
 
 impl Note {
     pub fn new(text: &str) -> Self {
-        let mut note = Self { core: open(text), next_id: 0, lines: Vec::new(), anchor: 0, head: 0, changes: 0 };
+        let mut note = Self { core: open(text), opened: 0, next_id: 0, lines: Vec::new(), anchor: 0, head: 0, changes: 0 };
         let size = unsafe { rubric_size(note.core) };
         let bytes = read(note.core, 0, usize::try_from(size).expect("the core lost the note")).expect("the core lost the note");
         note.lines = note.lines_of(&bytes);
@@ -108,6 +113,7 @@ impl Note {
         }
         other.next_id += self.next_id;
         other.changes = self.changes + 1;
+        other.opened = self.opened + 1;
         *self = other;
     }
 
@@ -199,15 +205,12 @@ impl Note {
 
     /// The path that a plugin is asked where the cursor is.
     pub fn question(&self, plugin: &Manifest) -> Option<String> {
-        let mut path = vec![0; 1000];
-        loop {
-            let size = unsafe { rubric_question(self.core, plugin.0.as_ptr(), plugin.0.len(), path.as_mut_ptr(), path.len()) } as usize;
-            let fits = size <= path.len();
-            path.resize(size, 0);
-            if fits {
-                return String::from_utf8(path).ok().filter(|path| !path.is_empty());
-            }
-        }
+        path_of(|out, room| unsafe { rubric_question(self.core, plugin.0.as_ptr(), plugin.0.len(), out, room) })
+    }
+
+    /// The path that the plugin is asked for the card of the link that a byte touches.
+    pub fn card_path(&self, plugin: &Manifest, byte: usize) -> Option<String> {
+        path_of(|out, room| unsafe { rubric_card(self.core, byte as u32, plugin.0.as_ptr(), plugin.0.len(), out, room) })
     }
 
     /// How many options of an answer are shown, from the title, the text and what is written of each one. Nothing if any of them is wrong.
@@ -219,6 +222,18 @@ impl Note {
     /// Writes what was chosen where its question is.
     pub fn choose(&mut self, plugin: &Manifest, chosen: &str) {
         self.act(|core, out| unsafe { rubric_choose(core, plugin.0.as_ptr(), plugin.0.len(), chosen.as_ptr(), chosen.len(), out, 5) });
+    }
+
+    /// Keeps the place of the cursor for what `settle` writes later, and answers its number. It is lost if the note is opened again.
+    pub fn wait(&mut self) -> u64 {
+        self.opened << 32 | u64::from(unsafe { rubric_wait(self.core) })
+    }
+
+    /// Writes in a place that waited, and the cursor stays in its words.
+    pub fn settle(&mut self, number: u64, text: &str) {
+        if number >> 32 == self.opened {
+            self.act(|core, out| unsafe { rubric_settle(core, number as u32, text.as_ptr(), text.len(), out, 5) });
+        }
     }
 
     pub fn select(&mut self, anchor: usize, head: usize) {
@@ -250,6 +265,7 @@ impl Note {
             eprintln!("the core lost the note, so it opens again");
             unsafe { rubric_close(self.core) };
             self.core = open(&self.text());
+            self.opened += 1;
             unsafe { rubric_select(self.core, self.anchor as u32, self.head as u32, out.as_mut_ptr(), 5) };
         } else if code == DONE {
             (self.anchor, self.head) = (anchor, head);
@@ -326,6 +342,19 @@ fn read(core: u64, from: usize, size: usize) -> Option<Vec<u8>> {
     let mut bytes = vec![0; size];
     let code = unsafe { rubric_read(core, from as u32, bytes.as_mut_ptr(), size) };
     (code == DONE).then_some(bytes)
+}
+
+/// Asks for a path until it fits.
+fn path_of(ask: impl Fn(*mut u8, usize) -> u32) -> Option<String> {
+    let mut path = vec![0; 1000];
+    loop {
+        let size = ask(path.as_mut_ptr(), path.len()) as usize;
+        let fits = size <= path.len();
+        path.resize(size, 0);
+        if fits {
+            return String::from_utf8(path).ok().filter(|path| !path.is_empty());
+        }
+    }
 }
 
 #[cfg(test)]

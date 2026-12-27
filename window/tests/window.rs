@@ -2,12 +2,13 @@
 use std::sync::Arc;
 
 use rubric_window::field::{self, Field, HasField, Picture, view};
+use rubric_window::given::{self, Given};
 use rubric_window::markdown;
 use rubric_window::options;
 use rubric_window::style::{Colors, Theme};
 use rune::rune_json::{Value, parse_owned};
 use rune::tooling::{HeadlessStepper, HeadlessStepperConfig};
-use rune::{App, AppSpec, Cx, El, ImageCache, Ime, Key, KeyEvent, Mods, PhysicalInput, ScrollSpec, Tx};
+use rune::{App, AppSpec, ClipboardContent, ClipboardImage, Cx, El, ImageCache, Ime, Key, KeyEvent, Mods, PhysicalInput, ScrollSpec, Tx};
 
 struct Ui {
     field: Field,
@@ -24,6 +25,10 @@ struct Ui {
     sent: Vec<String>,
     /// The field is at the bottom of the window.
     is_low: bool,
+    /// The number and the names of the pictures that were given, if the app takes them.
+    given: Option<Vec<(u64, String)>>,
+    /// How many files the page around the field got.
+    dropped: usize,
 }
 
 impl HasField for Ui {
@@ -51,6 +56,16 @@ impl HasField for Ui {
         self.field.open("", tx);
         true
     }
+    fn takes_pictures(&self) -> bool {
+        self.given.is_some()
+    }
+    fn pictures_given(&mut self, number: u64, pictures: Vec<Given>, _tx: &mut Tx) {
+        let names = pictures.iter().map(|one| match one {
+            Given::Png(bytes) => format!("{} bytes", bytes.len()),
+            Given::File(path) => path.display().to_string(),
+        });
+        self.given.as_mut().unwrap().push((number, names.collect::<Vec<_>>().join(" ")));
+    }
     fn request(&mut self, number: u64, method: &str, path: &str, body: &str, tx: &mut Tx) {
         assert_eq!((method, body), ("GET", ""));
         self.asked.push((number, path.into()));
@@ -64,7 +79,7 @@ impl HasField for Ui {
 fn page(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     let field = view(ui, cx);
     let Some(key) = ui.field.scroller.clone() else {
-        let place = rune::el().key("place").w_full().child(field);
+        let place = rune::el().key("place").w_full().on_drop_files(|ui: &mut Ui, paths, _| ui.dropped += paths.len()).child(field);
         let place = if ui.field.limit.is_none() { place.grow(1.0) } else { place };
         let above = ui.is_low.then(|| rune::el().grow(1.0));
         return rune::col().w_full().h_full().children(above).child(place).children(options::options(ui, cx));
@@ -82,7 +97,7 @@ impl Person {
     }
 
     fn with(text: &str, dark: bool) -> Self {
-        let app = App::new(AppSpec::new("test", (800.0, 600.0), || Ui { field: Field::new("note", "", markdown::style), changes: 0, links: Vec::new(), focus: Vec::new(), asked: Vec::new(), answer: None, sends: false, sent: Vec::new(), is_low: false }, page)).on_ime(field::ime::<Ui>);
+        let app = App::new(AppSpec::new("test", (800.0, 600.0), || Ui { field: Field::new("note", "", markdown::style), changes: 0, links: Vec::new(), focus: Vec::new(), asked: Vec::new(), answer: None, sends: false, sent: Vec::new(), is_low: false, given: None, dropped: 0 }, page)).on_ime(field::ime::<Ui>);
         let mut window = HeadlessStepper::new(app, HeadlessStepperConfig { size: Some((800.0, 600.0)), scale: 2.0, dark, ..Default::default() }).unwrap();
         window.state_mut().field = Field::new("note", text, markdown::style);
         window.step_frame().unwrap();
@@ -116,6 +131,8 @@ impl Person {
             "backspace" => Key::Backspace,
             "delete" => Key::Delete,
             "enter" => Key::Enter,
+            "home" => Key::Home,
+            "end" => Key::End,
             "tab" => Key::Tab,
             "escape" => Key::Escape,
             letter => Key::Command(letter.chars().next().unwrap()),
@@ -576,6 +593,140 @@ fn an_app_can_answer_at_once() {
     assert!(!person.has_list());
 }
 
+const CARDS: &str = r#"{ "name": "cards", "address": "/cards", "card": [{ "starts": "[[", "route": "GET /note?of=" }, { "starts": "https://", "route": "GET /page?of=" }] }"#;
+
+fn person_with_cards(text: &str) -> Person {
+    let mut person = Person::new(text);
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/previews/");
+    let cache = ImageCache::new(Arc::new(|| {}));
+    person.window.update(|ui, tx| {
+        options::add_plugin(&mut ui.field, CARDS).unwrap();
+        ui.field.picture = Box::new(move |address| {
+            let image = cache.load(std::fs::read(format!("{folder}{address}")).ok()?);
+            image.wait().ok()?;
+            Some(Picture { image, size: None })
+        });
+        tx.blur();
+    });
+    person.window.step_frames(2).unwrap();
+    person
+}
+
+impl Person {
+    fn paths(&mut self) -> Vec<String> {
+        self.window.state_mut().asked.iter().map(|(_, path)| path.clone()).collect()
+    }
+
+    fn has_card(&mut self, path: &str) -> bool {
+        self.window.runtime_mut().find(&format!("card {path}")).is_some()
+    }
+}
+
+#[test]
+fn a_link_that_is_alone_in_its_line_has_a_card_below_it() {
+    let text = "[[a b]]\nand [[c]]\n  https://x.org/é  \n[[none]]\n[[bad]]\n![p](https://x.org/1.png)\nend";
+    let mut person = person_with_cards(text);
+    assert_eq!(person.paths(), ["/cards/note?of=a%20b", "/cards/page?of=https%3A%2F%2Fx.org%2F%C3%A9", "/cards/note?of=none", "/cards/note?of=bad"]);
+    let before: Vec<_> = (0..7).map(|line| person.middle_of(line)).collect();
+    // The middle of a line is the one of its words and its card.
+    assert!((before[3] - before[2] - 27.0 - 122.0).abs() < 2.0, "{before:?}");
+    person.answer(0, Some(r#"{ "title": "How to grow tomatoes", "text": "From the seed to the plate: what to do each month, how much water they need, and why the leaves turn yellow when the summer ends.", "picture": "16-9.png" }"#));
+    person.answer(1, Some(r#"{ "title": "A video of a garden with a title that is so long that it does not fit in one line of the card", "text": 7, "picture": "9-16.png", "isVideo": true }"#));
+    person.answer(3, Some(r#"{ "text": "no title" }"#));
+    assert_eq!((0..7).map(|line| person.middle_of(line)).collect::<Vec<_>>(), before);
+    person.picture("window-cards.png");
+    person.answer(2, Some("null"));
+    assert!(!person.has_card("/cards/note?of=none") && person.has_card("/cards/note?of=bad"));
+    assert!((before[6] - person.middle_of(6) - 122.0).abs() < 2.0);
+    // A press on one is a press on its link, and the cursor stays where it is.
+    let (x, y) = person.window.runtime_mut().find("card /cards/note?of=a%20b").unwrap();
+    person.press_at(x, y, 1);
+    assert_eq!((person.window.state_mut().links.clone(), person.note().2), (vec!["a b".to_string()], 0));
+    person.window.update(|ui, _| ui.field.shows_marks = true);
+    person.window.step_frame().unwrap();
+    assert!(!person.has_card("/cards/note?of=a%20b"));
+    person.window.update(|ui, _| ui.field.shows_marks = false);
+    person.window.step_frames(2).unwrap();
+    assert!(person.has_card("/cards/note?of=a%20b"));
+    assert_eq!((person.paths().len(), person.note().0), (4, text.into()));
+}
+
+#[test]
+fn the_keys_go_past_a_card_and_an_address_is_not_asked_while_it_is_written() {
+    let mut person = person_with_cards("[[a]]\nb");
+    person.window.update(|_, tx| tx.focus("note", false));
+    person.answer(0, Some(r#"{ "title": "A" }"#));
+    for (key, head) in [("right", 1), ("down", 7), ("up", 5), ("shift+down", 7), ("cmd+down", 7)] {
+        person.key(key);
+        assert_eq!(person.note().2, head, "{key}");
+    }
+    person.write("\nhttps://x.org/ab");
+    person.window.step_frame().unwrap();
+    assert_eq!(person.paths().len(), 1);
+    person.key("up");
+    person.window.step_frames(2).unwrap();
+    assert_eq!(person.paths()[1..], ["/cards/page?of=https%3A%2F%2Fx.org%2Fab"]);
+    // One that comes too late is as one that failed.
+    person.window.step_frames(6 * 60).unwrap();
+    person.answer(1, Some("null"));
+    assert!(person.has_card("/cards/page?of=https%3A%2F%2Fx.org%2Fab"));
+}
+
+#[test]
+fn a_link_among_other_words_has_its_card_while_the_mouse_rests_on_it() {
+    let mut person = person_with_cards(&format!("one\nsee [[a]] and [[none]] here{}", "\nmore".repeat(40)));
+    assert!(person.paths().is_empty());
+    let y = person.middle_of(1);
+    let rest = |person: &mut Person, x: f32, y: f32, frames: usize| {
+        for x in [x, x + 1.0] {
+            person.window.runtime_mut().pointer_move(x, y);
+            person.window.step_frame().unwrap();
+        }
+        person.window.step_frames(frames).unwrap();
+    };
+    let is_seen = |person: &mut Person| person.window.runtime_mut().find("rubric-peek").is_some();
+    // See, the link, and.
+    let (see, link) = (30.0, 59.0);
+    rest(&mut person, link, y, 5);
+    rest(&mut person, see, y, 60);
+    assert!(person.paths().is_empty());
+    rest(&mut person, link, y, 30);
+    assert_eq!(person.paths(), ["/cards/note?of=a"]);
+    assert!(!is_seen(&mut person));
+    person.answer(0, Some(r#"{ "title": "How to grow tomatoes", "text": "From the seed to the plate.", "picture": "16-9.png" }"#));
+    assert!(is_seen(&mut person));
+    person.window.step_frames(20).unwrap();
+    person.picture("window-peek.png");
+    // The mouse can go to it, and a press on it is one on the link.
+    let (_, middle) = person.window.runtime_mut().find("rubric-peek").unwrap();
+    rest(&mut person, link, middle, 40);
+    assert!(is_seen(&mut person));
+    person.press_at(link, middle, 1);
+    person.window.step_frames(40).unwrap();
+    assert_eq!(person.window.state_mut().links, ["a"]);
+    assert!(!is_seen(&mut person));
+    // It goes away when the mouse leaves, with a key, and when the text moves.
+    for how in ["leaves", "key", "wheel"] {
+        rest(&mut person, see, y, 5);
+        rest(&mut person, link, y, 40);
+        assert!(is_seen(&mut person), "{how}");
+        match how {
+            "leaves" => rest(&mut person, see, y, 40),
+            "key" => {
+                person.window.update(|_, tx| tx.focus("note", false));
+                person.key("down");
+                person.window.step_frames(40).unwrap();
+            }
+            _ => {
+                person.window.runtime_mut().wheel(link, y, -60.0);
+                person.window.step_frames(40).unwrap();
+            }
+        }
+        assert!(!is_seen(&mut person), "{how}");
+    }
+    assert_eq!(person.paths().len(), 1);
+}
+
 /// A field as the one of a message: it grows up to four lines, and Enter sends.
 fn person_with_message() -> Person {
     let mut person = person_with_links("");
@@ -671,6 +822,114 @@ fn the_app_can_take_enter_and_what_was_sent_does_not_come_back() {
     assert_eq!(person.window.state_mut().sent.last().unwrap(), "@にb");
 }
 
+fn person_with_pictures(text: &str) -> Person {
+    let mut person = Person::new(text);
+    person.window.state_mut().given = Some(Vec::new());
+    person.window.step_frames(2).unwrap();
+    person
+}
+
+impl Person {
+    fn copy(&mut self, content: ClipboardContent) {
+        self.window.update(|_, tx| tx.copy_rich(content));
+        self.window.step_frame().unwrap();
+    }
+
+    fn write_given(&mut self, at: usize, text: Option<&str>) {
+        self.window.update(|ui, tx| given::write_given(ui, ui.given.as_ref().unwrap()[at].0, text, tx));
+        self.window.step_frame().unwrap();
+    }
+
+    fn names(&mut self) -> Vec<String> {
+        self.window.state_mut().given.iter().flatten().map(|(_, names)| names.clone()).collect()
+    }
+}
+
+#[test]
+fn a_picture_that_is_pasted_is_written_where_it_was() {
+    let mut person = person_with_pictures("one two");
+    let png = include_bytes!("../../tests/previews/dot.png");
+    let image = || ClipboardImage::from_png(&png[..]).unwrap();
+    person.copy(ClipboardContent::default().with_image(image()));
+    person.key("right");
+    person.key("shift+right");
+    person.key("cmd+v");
+    // What was selected stays, since the app can answer nothing.
+    assert_eq!(person.note(), ("one two".into(), 2, 2));
+    assert_eq!(person.names(), [format!("{} bytes", png.len())]);
+    person.write("X");
+    person.key("cmd+v");
+    person.write("Y");
+    person.write_given(1, Some("![2]()"));
+    person.write_given(0, Some("![1]()"));
+    assert_eq!(person.note(), ("on![1]()X![2]()Ye two".into(), 16, 16));
+    person.key("cmd+z");
+    assert_eq!(person.note().0, "onX![2]()Ye two");
+    // A file comes with its name, and a text of Office with a picture of it.
+    person.copy(ClipboardContent::new("a.png").with_files(["/x/a.PNG".into(), "/x/b.txt".into()]));
+    person.key("cmd+v");
+    assert_eq!(person.names()[2..], ["/x/a.PNG"]);
+    person.copy(ClipboardContent::new("words").with_html("<b>words</b>").with_image(image()));
+    person.key("cmd+v");
+    assert_eq!(person.note().0, "onX![2]()Ywordse two");
+    // What is not kept writes nothing, nor what comes after the message was sent.
+    let changes = person.window.state_mut().changes;
+    person.write_given(2, None);
+    person.copy(ClipboardContent::default().with_image(image()));
+    person.key("cmd+v");
+    person.window.update(|ui, tx| ui.field.open("new", tx));
+    person.key("cmd+v");
+    person.write_given(3, Some("late"));
+    assert_eq!((person.note().0.as_str(), person.window.state_mut().changes), ("new", changes));
+    person.window.state_mut().given = None;
+    person.key("cmd+v");
+    assert_eq!(person.note().0, "new");
+}
+
+#[test]
+fn a_file_that_is_dropped_is_written_where_it_falls() {
+    let mut person = person_with_pictures("one two\nthree");
+    let middle = person.middle_of(1);
+    for name in ["/x/a.txt", "/x/b.jpg"] {
+        person.window.runtime_mut().drop_files(vec![name.into()], Some((22.0, middle)));
+        person.window.step_frames(3).unwrap();
+    }
+    assert_eq!(person.names(), ["/x/b.jpg"]);
+    person.write_given(0, Some("![]()"));
+    assert_eq!(person.note(), ("one two\n![]()three".into(), 13, 13));
+    // Over a selection it goes to its end.
+    person.window.update(|ui, tx| ui.field.open("one two\nthree", tx));
+    person.window.step_frame().unwrap();
+    person.key("cmd+a");
+    person.window.runtime_mut().drop_files(vec!["/x/d.png".into()], Some((22.0, middle)));
+    person.window.step_frames(3).unwrap();
+    assert_eq!(person.note(), ("one two\nthree".into(), 13, 13));
+    // If the field takes none, they are of the app.
+    person.window.state_mut().given = None;
+    person.window.state_mut().dropped = 0;
+    person.window.runtime_mut().drop_files(vec!["/x/c.png".into()], Some((22.0, middle)));
+    person.window.step_frames(3).unwrap();
+    assert_eq!(person.window.state_mut().dropped, 1);
+}
+
+#[test]
+fn home_and_end_stay_in_the_row_that_is_seen() {
+    let mut person = Person::new(&"some words here ".repeat(20));
+    person.key("end");
+    let end = person.note().2;
+    assert!((40..160).contains(&end), "{end}");
+    person.key("end");
+    assert_eq!(person.note().2, end);
+    person.key("home");
+    assert_eq!(person.note().2, 0);
+    person.key("down");
+    person.key("shift+end");
+    let (_, from, to) = person.note();
+    assert!(from == end + 1 && to > from + 40, "{from} {to}");
+    person.key("home");
+    assert_eq!(person.note().2, from);
+}
+
 #[test]
 fn the_app_knows_where_the_keys_go() {
     let mut person = Person::new("one");
@@ -696,6 +955,27 @@ fn the_app_says_the_size_and_the_colors() {
     let picture = person.window.read_rgba_buffer().unwrap();
     assert_eq!(picture.bytes[..3], [0x12, 0x34, 0x56]);
     person.picture("window-theme.png");
+}
+
+#[test]
+fn the_app_says_how_a_card_and_what_is_selected_look() {
+    let mut person = person_with_cards("abcdefgh\n[[a]]\nend");
+    let light = Colors { selection: Some(rune::Color::srgb(0x00aa_0000)), card: Some(rune::Color::srgb(0x0000_bb00)), ..Colors::new(false) };
+    person.window.update(|ui, tx| {
+        ui.field.theme = Theme { card_height: 60.0, card_width: 200.0, radius: 0.0, time_picture: 0.0, time_peek: 0.0, time_press: 0.0, light, ..Theme::default() };
+        tx.focus("note", false);
+    });
+    person.key("shift+down");
+    // Rune takes some frames to go from one color to another.
+    person.window.step_frames(90).unwrap();
+    let picture = person.window.read_rgba_buffer().unwrap();
+    // The window has two dots for each point.
+    let color_at = |x: usize, y: usize| picture.bytes[(y * 2 * picture.width as usize + x * 2) * 4..][..3].to_vec();
+    assert_eq!(color_at(24, 22), [0xaa, 0, 0]);
+    // The card starts 5 points below the two lines.
+    assert_eq!(color_at(215, 85), [0, 0xbb, 0]);
+    assert_eq!(color_at(215, 133), [0, 0xbb, 0]);
+    assert_eq!([color_at(225, 100), color_at(215, 144)], [[255; 3], [255; 3]]);
 }
 
 #[test]

@@ -296,7 +296,8 @@ const LINKS = { name: "links", address: "/links", complete: [{ starts: "[[", end
 const startOptions = (text) => browser.value(`start(${JSON.stringify(text)}, { request: (method, path, body) => new Promise((answer, fail) => asked.push({ said: [method, path, body], answer, fail })) }).then(() => {
   window.asked = [];
   const { setTimeout: wait } = window;
-  window.isFast ||= Boolean(window.setTimeout = (does, time) => wait(does, time === 5000 ? 100 : time));
+  window.limit = 100;
+  window.isFast ||= Boolean(window.setTimeout = (does, time) => wait(does, time === 5000 ? window.limit : time));
   editor.addPlugin(${JSON.stringify(LINKS)});
 })`);
 const answer = async (i, value) => {
@@ -522,6 +523,284 @@ test("a hint is seen while there is no text", async () => {
   await browser.value('editor.open(""), editor.hint = "Other"');
   expect(await hint()).toBe('"Other"');
   expect(await both()).toEqual(["", ""]);
+});
+
+/** A note where each picture that is given waits in `given` until the test says what is written for it. */
+const startGiven = (text) => browser.value(`(window.given = [], window.changes = 0, start(${JSON.stringify(text)}, { onChange: () => changes++, onPictures: (pictures) => new Promise((write, fail) => given.push({ names: pictures.map(({ name }) => name), write, fail })) }))`);
+const paste = (files, text = "", html = "") => browser.value(`(() => {
+  const clipboardData = new DataTransfer();
+  for (const [name, type] of ${JSON.stringify(files)}) clipboardData.items.add(new File(["x"], name, { type }));
+  if (${JSON.stringify(text)}) clipboardData.setData("text/plain", ${JSON.stringify(text)});
+  if (${JSON.stringify(html)}) clipboardData.setData("text/html", ${JSON.stringify(html)});
+  return document.querySelector("#note").dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+})()`);
+const given = () => browser.value("given.map(({ names }) => names.join(' '))");
+const say = (i, text) => browser.value(`(given[${i}].write(${JSON.stringify(text)}), new Promise((done) => setTimeout(done, 80)))`);
+
+test("a picture that is pasted is written where it was, whatever is written before the program answers", async () => {
+  await startGiven("one two");
+  await browser.key("right");
+  await browser.key("shift+right");
+  expect(await paste([["a.png", "image/png"], ["b.txt", "text/plain"], ["c.svg", "image/svg+xml"]])).toBe(false);
+  expect(await given()).toEqual(["a.png c.svg"]);
+  // What was selected stays, since the program can answer nothing.
+  expect(await note()).toEqual({ text: "one two", at: [2, 2] });
+  await browser.type("X");
+  await paste([["d.png", "image/png"]]);
+  await browser.type("Y");
+  await say(1, "![d]()");
+  expect(await both()).toEqual(["onX![d]()Ye two", "onX![d]()Ye two"]);
+  await browser.type("Z");
+  await say(0, "![a]()");
+  expect(await both()).toEqual(["on![a]()X![d]()YZe two", "on![a]()X![d]()YZe two"]);
+  expect((await note()).at).toEqual([17, 17]);
+  await browser.key("cmd+z");
+  expect((await note()).text).toBe("onX![d]()YZe two");
+  expect(await browser.errors).toEqual([]);
+});
+
+test("what is not kept writes nothing, nor what comes after the message was sent", async () => {
+  await startGiven("ab");
+  for (let i = 0; i < 4; i++) await paste([["a.png", "image/png"]]);
+  await browser.value("given[0].fail(new Error('no room'))");
+  await say(1, null);
+  expect((await note()).text).toBe("ab");
+  // What is composed is not touched until it ends.
+  await browser.cdp("Input.imeSetComposition", { text: "ni", selectionStart: 2, selectionEnd: 2 });
+  await say(2, "P");
+  expect(await browser.value('document.querySelector("#note").textContent')).toBe("niab");
+  await browser.cdp("Input.insertText", { text: "你" });
+  await browser.value("new Promise((done) => setTimeout(done, 80))");
+  expect(await both()).toEqual(["P你ab", "P你ab"]);
+  // The keys stay in another field.
+  await browser.value('(window.other = document.body.appendChild(document.createElement("input"))).focus()');
+  await browser.value('editor.open("new")');
+  await say(3, "late");
+  expect((await note()).text).toBe("new");
+  await paste([["a.png", "image/png"]]);
+  await say(4, "Q");
+  expect((await note()).text).toBe("Qnew");
+  expect(await browser.value("document.activeElement === other && (other.remove(), true)")).toBe(true);
+  // A text that comes with a picture of it is the text.
+  expect(await paste([["a.png", "image/png"]], "words", "<b>words</b>")).toBe(true);
+  expect(await given()).toHaveLength(5);
+  expect(await paste([["a.png", "image/png"]], "a.png")).toBe(false);
+  await browser.value('start("ab")');
+  expect(await paste([["a.png", "image/png"]])).toBe(true);
+  browser.errors.length = 0;
+});
+
+test("a file that is dropped is written where it falls, and never opens", async () => {
+  await startGiven("one two");
+  const drop = async (path) => {
+    const [x, y] = await browser.value('(() => { const place = document.createRange(); place.setStart(document.querySelector("#note > div > div").firstChild, 3); const { x, y } = place.getBoundingClientRect(); return [x, y + 5]; })()');
+    const data = { items: [], files: [path], dragOperationsMask: 1 };
+    for (const type of ["dragEnter", "dragOver", "drop"]) await browser.cdp("Input.dispatchDragEvent", { type, x, y, data });
+  };
+  await drop(join(import.meta.dir, "previews/dot.png"));
+  expect(await given()).toEqual(["dot.png"]);
+  await say(0, "![]()");
+  expect(await both()).toEqual(["one![]() two", "one![]() two"]);
+  await drop(import.meta.path);
+  expect(await given()).toHaveLength(1);
+  expect((await note()).text).toBe("one![]() two");
+  // Over a selection it goes to its end.
+  await browser.value('editor.open("one two")');
+  await browser.key("cmd+a");
+  await drop(join(import.meta.dir, "previews/dot.png"));
+  expect(await note()).toEqual({ text: "one two", at: [7, 7] });
+});
+
+const CARDS = { name: "cards", address: "/cards", card: [{ starts: "[[", route: "GET /note?of=" }, { starts: "https://", route: "GET /page?of=" }] };
+/** A note where each card waits in `asked` until the test answers it. */
+const startCards = async (text) => {
+  await browser.value(`(window.limit = 5000, window.asked = [], start(${JSON.stringify(text)}, { picture: (address) => address.endsWith("no") ? null : "/tests/previews/" + address, request: (method, path) => new Promise((answer, fail) => asked.push({ said: [method, path], answer, fail })) }).then(() => { document.activeElement.blur(); editor.addPlugin(${JSON.stringify(CARDS)}); }))`);
+  await browser.value(FRAME);
+};
+/** Each card that is seen: its words, and what else it has. */
+const cards = () => browser.value('[...document.querySelectorAll(".rubric-card")].map(({ shadowRoot }) => [...shadowRoot.querySelectorAll("[part=title], [part=text]")].map((part) => part.textContent).concat([...shadowRoot.querySelectorAll("img, [part=play]")].map((part) => part.part.value)).join(", "))');
+const tops = () => browser.value('[...document.querySelectorAll("#note > div > div")].map((line) => line.getBoundingClientRect().top)');
+
+test("a link that is alone in its line has a card below it", async () => {
+  await startCards("[[a b]]\nand [[c]]\n  https://x.org/é  \n[[none]]\n[[bad]]\n![p](1-1.png)\n[x](https://y.org)\nend");
+  expect(await asked()).toEqual(["GET /cards/note?of=a%20b", "GET /cards/page?of=https%3A%2F%2Fx.org%2F%C3%A9", "GET /cards/note?of=none", "GET /cards/note?of=bad", "GET /cards/page?of=https%3A%2F%2Fy.org"]);
+  expect(await cards()).toEqual(["a b", "https://x.org/é", "none", "bad", "https://y.org"]);
+  const before = await tops();
+  await answer(0, { title: "A <b>\n note", text: "of words ".repeat(60), picture: "16-9.png" });
+  await answer(1, { title: "X", text: 7, picture: "no", isVideo: true });
+  await answer(3, { text: "no title" });
+  await browser.value("asked[4].fail(new Error('no'))");
+  await browser.value(FRAME);
+  expect(await tops()).toEqual(before);
+  await answer(2, null);
+  expect(await cards()).toEqual(["A <b>\n note, " + "of words ".repeat(60) + ", picture", "X, play", "bad", "https://y.org"]);
+  // The words of a card are not of the note, and the ones that are known are not asked again.
+  expect((await both())[0]).toBe((await note()).text);
+  await browser.value("editor.marks = true");
+  expect(await cards()).toEqual([]);
+  await browser.value("editor.marks = false");
+  expect((await cards()).length).toBe(4);
+  expect((await asked()).length).toBe(5);
+  expect(await browser.errors).toEqual([]);
+});
+
+test("a card of a link after blanks opens it", async () => {
+  await startCards("   [[a]]\nend");
+  await answer(0, { title: "A" });
+  const [x, y] = await browser.value('(() => { const { x, y } = document.querySelector(".rubric-card").getBoundingClientRect(); return [x + 20, y + 20]; })()');
+  for (const type of ["mousePressed", "mouseReleased"]) await browser.cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+  expect(await browser.value("links")).toEqual(["a"]);
+});
+
+test("a card with a long text keeps only its start", async () => {
+  await startCards("[[a]]\nend");
+  await answer(0, { title: "😀".repeat(5000), text: "ñ".repeat(5000) });
+  expect((await cards())[0]).toBe(`${"😀".repeat(300)}, ${"ñ".repeat(1000)}`);
+});
+
+test("a card stays while the cursor is in its link, and an address is not asked while it is written", async () => {
+  await startCards("[[a]]\nb");
+  await answer(0, { title: "A" });
+  await browser.value('document.querySelector("#note").focus()');
+  const before = await tops();
+  await browser.key("right");
+  expect(await tops()).toEqual(before);
+  for (const key of ["down", "end"]) await browser.key(key);
+  expect((await note()).at).toEqual([7, 7]);
+  await browser.key("up");
+  expect((await note()).at).toEqual([5, 5]);
+  await browser.key("cmd+down");
+  await browser.type("\nhttps://x.org/ab");
+  expect((await asked()).length).toBe(1);
+  await browser.key("up");
+  await browser.value(FRAME);
+  expect((await asked()).slice(1)).toEqual(["GET /cards/page?of=https%3A%2F%2Fx.org%2Fab"]);
+  await answer(1, { title: "X" });
+  // A press on it is one on its link, also with the cursor in it.
+  const press = async (i) => {
+    const [x, y] = await browser.value(`(() => { const { x, y } = document.querySelectorAll(".rubric-card")[${i}].getBoundingClientRect(); return [x + 20, y + 20]; })()`);
+    for (const type of ["mousePressed", "mouseReleased"]) await browser.cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+  };
+  const { at } = await note();
+  await press(1);
+  await press(0);
+  expect(await browser.value("links")).toEqual(["https://x.org/ab", "a"]);
+  expect((await note()).at).toEqual(at);
+});
+
+test("a link among other words has its card while the mouse rests on it", async () => {
+  const wait = (time) => browser.value(`new Promise((done) => setTimeout(done, ${time}))`);
+  await startCards("see [[a]] and [[none]] or https://x.org/v, with words");
+  expect(await asked()).toEqual([]);
+  const move = async (words) => {
+    const [x, y] = await browser.value(`(() => { for (const part of document.querySelector("#note > div > div").childNodes) if (part.textContent === "${words}") { const place = document.createRange(); place.selectNodeContents(part); const { x, y, width, height } = place.getBoundingClientRect(); return [x + Math.min(width / 2, 20), y + height / 2]; } })()`);
+    await browser.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    return [x, y];
+  };
+  const peek = () => browser.value('document.querySelector(".rubric-peek:popover-open .rubric-card")?.shadowRoot.textContent ?? null');
+  await move("a");
+  await wait(100);
+  await move("see ");
+  await wait(350);
+  expect(await asked()).toEqual([]);
+  await move("a");
+  await wait(350);
+  expect(await asked()).toEqual(["GET /cards/note?of=a"]);
+  expect(await peek()).toBe(null);
+  await answer(0, { title: "A", text: "said" });
+  expect(await peek()).toBe("Asaid");
+  // The mouse can go to it, and a press on it is one on the link.
+  const [x, y] = await browser.value('(() => { const { x, y } = document.querySelector(".rubric-peek").getBoundingClientRect(); return [x + 30, y + 30]; })()');
+  await browser.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  await wait(250);
+  expect(await peek()).toBe("Asaid");
+  for (const type of ["mousePressed", "mouseReleased"]) await browser.cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+  expect(await browser.value("links")).toEqual(["a"]);
+  expect(await peek()).toBe(null);
+  // One with no card, or that is left before it arrives, shows nothing.
+  await move("none");
+  await wait(350);
+  await answer(1, null);
+  expect(await peek()).toBe(null);
+  await move("https://x.org/v");
+  await wait(350);
+  await move(", with words");
+  await wait(200);
+  await answer(2, { title: "V" });
+  expect(await peek()).toBe(null);
+  await move("a");
+  await wait(350);
+  expect(await peek()).toBe("Asaid");
+  await browser.value('document.querySelector("#note").focus()');
+  await browser.key("right");
+  expect(await peek()).toBe(null);
+  expect((await asked()).length).toBe(3);
+  await browser.value("editor.close()");
+  expect(await browser.value('document.querySelectorAll(".rubric-peek").length')).toBe(0);
+  expect(await browser.errors).toEqual([]);
+});
+
+test("a touch on a link shows its card, and a touch on the card opens it", async () => {
+  await startCards("see [[a]] here");
+  const tap = async (what) => {
+    const [x, y] = await browser.value(`(() => { const { x, y, width, height } = ${what}.getBoundingClientRect(); return [x + Math.min(20, width / 2), y + Math.min(20, height / 2)]; })()`);
+    await browser.cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    await browser.cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await browser.value("new Promise((done) => setTimeout(done, 100))");
+  };
+  await tap('document.querySelector("#note .rubric-link:not(.rubric-hidden)")');
+  expect(await asked()).toEqual(["GET /cards/note?of=a"]);
+  await answer(0, { title: "A" });
+  expect(await browser.value("links")).toEqual([]);
+  // A mouse that is somewhere else does not close it.
+  for (const x of [30, 32]) await browser.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y: 30 });
+  await browser.value("new Promise((done) => setTimeout(done, 250))");
+  await tap('document.querySelector(".rubric-peek:popover-open")');
+  expect(await browser.value("links")).toEqual(["a"]);
+});
+
+test("the styles of the program are the ones of the cards, the list and what is selected", async () => {
+  await startCards("[[a]]\nsee [[b]] too");
+  await answer(0, { title: "A" });
+  await browser.value(`(() => { for (const [name, value] of Object.entries({ back: "rgb(1, 2, 3)", accent: "rgb(9, 9, 9)", radius: "3px", "card-height": "50px", "card-width": "200px", "time-press": "70ms", "time-peek": "80ms" })) editor.note && document.querySelector("#note").style.setProperty("--rubric-" + name, value); })()`);
+  const look = (what, part, names) => browser.value(`(() => { const style = getComputedStyle(document.querySelector("${what}"), ${part}); return ${JSON.stringify(names)}.map((name) => style[name]); })()`);
+  const card = ["200px", "50px", "3px", "rgb(1, 2, 3)", "0.07s"];
+  const names = ["width", "height", "borderRadius", "backgroundColor", "transitionDuration"];
+  expect(await look("#note .rubric-card", null, names)).toEqual(card);
+  expect(await look("#note > div > div", '"::selection"', ["backgroundColor"])).toEqual(["color(srgb 0.0352941 0.0352941 0.0352941 / 0.3)"]);
+  const [x, y] = await browser.value('(() => { const { x, y } = document.querySelectorAll("#note .rubric-link:not(.rubric-hidden)")[1].getBoundingClientRect(); return [x + 3, y + 8]; })()');
+  await browser.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  await browser.value("new Promise((done) => setTimeout(done, 350))");
+  await answer(1, { title: "B" });
+  await browser.value("new Promise((done) => setTimeout(done, 150))");
+  expect(await look(".rubric-peek .rubric-card", null, names)).toEqual(card);
+  expect((await look(".rubric-peek", null, ["transitionDuration"]))[0]).toContain("0.08s");
+});
+
+test("the plugin of the document works as it says", async () => {
+  const text = await Bun.file(join(import.meta.dir, "../docs/plugins.md")).text();
+  const [server, page] = [...text.matchAll(/```js\n([^]*?)```/g)].map(([, code]) => code);
+  const { default: plugin } = await import(`data:text/javascript,${encodeURIComponent(server)}`);
+  const manifest = page.match(/addPlugin\((.*)\);/)[1];
+  await browser.value(`(window.limit = 5000, window.asked = [], start("[[tomatoes]]\\n[[lost]]\\n", { request: (method, path) => new Promise((answer, fail) => asked.push({ said: [method, path], answer, fail })) }).then(() => editor.addPlugin(${manifest})))`);
+  const reply = async (i) => {
+    const [, path] = (await asked())[i].split(" ");
+    await answer(i, await (await plugin.fetch(new Request(`http://localhost${path}`))).json());
+  };
+  await browser.value("document.activeElement.blur()");
+  await browser.value(FRAME);
+  await reply(0);
+  await reply(1);
+  expect(await cards()).toEqual(["Tomatoes, How to grow them"]);
+  expect(await browser.errors).toEqual([]);
+  // The first manifest of the document is one that can be used.
+  await browser.value(`editor.addPlugin(${text.match(/```json\n([^]*?)```/)[1]})`);
+  await start("");
+  await browser.value(`(window.asked = [], start("", { request: (method, path) => new Promise((answer, fail) => asked.push({ said: [method, path], answer, fail })) }).then(() => editor.addPlugin(${manifest})))`);
+  await browser.type("[[any w");
+  await reply((await asked()).length - 1);
+  await browser.key("enter");
+  expect((await note()).text).toBe("[[any-words]]");
 });
 
 test("every class that is put in a page has a name that no program uses", async () => {

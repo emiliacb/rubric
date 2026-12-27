@@ -1,0 +1,36 @@
+/// Places that wait for something to be written, as the one of a picture that is still being kept. Each edit moves them.
+namespace rubric
+
+@derive(Copy) pub struct Waiting { number: u32, at: u64 }
+
+/// Keeps the place of the cursor, and answers its number.
+pub fn Note.wait(mut n: Note) -> u32 {
+    n.asked += 1
+    n.waiting.push(Waiting { number: n.asked, at: n.head })
+    n.asked
+}
+
+/// What is written at a place goes after it, and a place whose text goes away stays where that was.
+fn move_waiting(mut n: Note, change: Change) {
+    for i in 0..n.waiting.len() {
+        let at = n.waiting[i].at
+        if at <= change.at { continue }
+        n.waiting[i].at = if at < change.at + change.removed { change.at } else { at - change.removed + change.added }
+    }
+}
+
+/// Writes in a place that waited, which waits no more. The cursor and what is selected stay in their words.
+pub fn Note.settle(mut n: Note, number: u32, added: std.bytes.Bytes) -> Option<Change> {
+    let index = std.slice.find_index(n.waiting.view_of()) { w => w.number == number } ?? return .None
+    let at = n.waiting[index].at
+    let _ = n.waiting.try_remove(index)
+    let (anchor, head, start) = (n.anchor, n.head, n.start())
+    let change = n.replace(at, at, added, .Other) ?? return .None
+    n.anchor = if anchor > at || start >= at { anchor + change.added } else { anchor }
+    n.head = if head > at || start >= at { head + change.added } else { head }
+    // What was asked later in the same place goes after it.
+    for i in 0..n.waiting.len() {
+        if n.waiting[i].at == at && n.waiting[i].number > number { n.waiting[i].at += change.added }
+    }
+    .Some(change)
+}

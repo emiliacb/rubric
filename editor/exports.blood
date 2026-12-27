@@ -145,6 +145,16 @@ pub fn question(note: u64, manifest: [u8], mut out: [u8]) -> u32 {
     write_into(mut out, asked.view_of())
 }
 
+/// Fills `out` with the path that the plugin of a manifest is asked for the card of the link that a place touches, as `rubric_question` does.
+@export("rubric_card")
+pub fn card(note: u64, at: u32, manifest: [u8], mut out: [u8]) -> u32 {
+    let .Some(n) = std.hot.try_box_take<rubric.Note>(note) else { return 0 }
+    let path = n.card(at.to_u64(), manifest, markdown.finder())
+    let _ = std.hot.try_box_put<rubric.Note>(note, move n)
+    let .Some(asked) = path else { return 0 }
+    write_into(mut out, asked.view_of())
+}
+
 /// Answers one more than how many options of an answer are shown, or 0 if the answer is wrong.
 @export("rubric_options")
 pub fn options(answer: [u8]) -> u32 {
@@ -157,6 +167,22 @@ pub fn options(answer: [u8]) -> u32 {
 pub fn choose(note: u64, manifest: [u8], chosen: [u8], mut out: [u32]) -> u32 {
     let .Some(added) = rubric.clean(chosen) else { return REFUSED }
     act(note, mut out) { mut n => n.choose(manifest, added) }
+}
+
+/// Keeps the place of the cursor for something that is written later with `rubric_settle`, and answers its number.
+@export("rubric_wait")
+pub fn wait(note: u64) -> u32 {
+    let .Some(n) = std.hot.try_box_take<rubric.Note>(note) else { return 0 }
+    let number = n.wait()
+    let _ = std.hot.try_box_put<rubric.Note>(note, move n)
+    number
+}
+
+/// Writes the text in the place that waits with that number, which waits no more. The cursor stays in its words.
+@export("rubric_settle")
+pub fn settle(note: u64, number: u32, text: [u8], mut out: [u32]) -> u32 {
+    let .Some(added) = rubric.clean(text) else { return REFUSED }
+    act(note, mut out) { mut n => n.settle(number, added) }
 }
 
 /// The names of the styles, with a space between them. The first one is the lowest bit of a style.

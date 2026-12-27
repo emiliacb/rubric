@@ -1,0 +1,53 @@
+namespace rubric
+
+test "a place that waits goes with its words" {
+    let n = note("one two")
+    assert n.select(3, 3)
+    let place = n.wait()
+    let _ = n.insert(bytes("!"))
+    let _ = n.replace(0, 1, bytes("wwO"), .Other)
+    assert now(n) == "3 3 wwOne! two"
+    assert n.settle(place, bytes("<p>")) is .Some(_)
+    // It is before what was written later, and the cursor stays in its place.
+    assert now(n) == "3 3 wwOne<p>! two"
+    assert n.settle(place, bytes("<p>")) is .None
+    let _ = n.undo()
+    assert now(n) == "3 3 wwOne! two"
+}
+
+test "what goes away takes its place to where it was" {
+    let n = note("one two three")
+    assert n.select(5, 5)
+    let place = n.wait()
+    let _ = n.replace(3, 9, bytes(""), .Other)
+    let _ = n.undo()
+    let _ = n.redo()
+    assert n.settle(place, bytes("P")) is .Some(_)
+    assert now(n) == "4 4 onePhree"
+}
+
+test "two in one place are written as they were asked" {
+    for first in [true, false] {
+        let n = note("ab")
+        assert n.select(1, 1)
+        let a = n.wait()
+        let b = n.wait()
+        let _ = n.settle(if first { a } else { b }, bytes(if first { "A" } else { "B" }))
+        let _ = n.settle(if first { b } else { a }, bytes(if first { "B" } else { "A" }))
+        assert now(n) == "3 3 aABb"
+    }
+}
+
+test "what is selected stays selected" {
+    let n = note("one two")
+    assert n.select(4, 4)
+    let place = n.wait()
+    assert n.select(0, 7)
+    let _ = n.settle(place, bytes("P"))
+    assert now(n) == "0 8 one Ptwo"
+    assert n.select(4, 4)
+    let end = n.wait()
+    assert n.select(0, 4)
+    let _ = n.settle(end, bytes("Q"))
+    assert now(n) == "0 4 one QPtwo"
+}
