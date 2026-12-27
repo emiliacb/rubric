@@ -1,5 +1,5 @@
 //! The note in a window without a screen: the same keys as in the page, and what is drawn.
-use rubric_window::field::{Field, HasField, view};
+use rubric_window::field::{self, Field, HasField, view};
 use rubric_window::markdown;
 use rune::rune_json::{Value, parse_owned};
 use rune::tooling::{HeadlessStepper, HeadlessStepperConfig};
@@ -7,6 +7,8 @@ use rune::{App, AppSpec, Ime, Key, KeyEvent, Mods, Tx};
 
 struct Ui {
     field: Field,
+    /// How many times the field said that its text changed.
+    changes: usize,
 }
 
 impl HasField for Ui {
@@ -15,6 +17,9 @@ impl HasField for Ui {
     }
     fn field_mut(&mut self) -> &mut Field {
         &mut self.field
+    }
+    fn text_changed(&mut self, _: &mut Tx) {
+        self.changes += 1;
     }
 }
 
@@ -28,7 +33,7 @@ impl Person {
     }
 
     fn with(text: &str, dark: bool) -> Self {
-        let app = App::new(AppSpec::new("test", (800.0, 600.0), || Ui { field: Field::new("note", "", markdown::style) }, view)).on_ime(|ui: &mut Ui, event: &Ime, tx: &mut Tx| ui.field.ime(event, tx));
+        let app = App::new(AppSpec::new("test", (800.0, 600.0), || Ui { field: Field::new("note", "", markdown::style), changes: 0 }, view)).on_ime(field::ime::<Ui>);
         let mut window = HeadlessStepper::new(app, HeadlessStepperConfig { size: Some((800.0, 600.0)), scale: 2.0, dark, ..Default::default() }).unwrap();
         window.state_mut().field = Field::new("note", text, markdown::style);
         window.step_frame().unwrap();
@@ -275,7 +280,7 @@ fn the_marks_can_be_always_seen_and_a_text_put_in() {
     person.window.step_frame().unwrap();
     assert_eq!(person.seen(), format!("{text} [[wh"));
     assert_eq!(person.note(), written);
-    person.window.update(|ui, tx| ui.field.replace(18, 22, "[[what]]", tx));
+    person.window.update(|ui, tx| field::replace(ui, 18, 22, "[[what]]", tx));
     person.write(".");
     assert_eq!(person.note(), (format!("{text} [[what]]."), 27, 27));
     person.key("cmd+z");
@@ -283,6 +288,27 @@ fn the_marks_can_be_always_seen_and_a_text_put_in() {
     assert_eq!(person.note(), written);
     person.window.state_mut().field.shows_marks = false;
     assert_eq!(person.seen(), "a b\n c [[wh");
+}
+
+#[test]
+fn the_app_knows_that_the_text_changed() {
+    let mut person = Person::new("one");
+    type Step<'a> = &'a dyn Fn(&mut Person);
+    let steps: [(Step, usize); 9] = [
+        (&|person| person.write("ab"), 2),
+        (&|person| person.key("shift+right"), 2),
+        (&|person| person.key("cmd+c"), 2),
+        (&|person| person.key("cmd+x"), 3),
+        (&|person| person.key("cmd+v"), 4),
+        (&|person| person.key("cmd+z"), 5),
+        (&|person| person.press_at(100.0, 33.0, 1), 5),
+        (&|person| person.compose(parse_owned(r#"["´","é"]"#).unwrap().as_array().unwrap()), 6),
+        (&|person| person.window.update(|ui, tx| field::replace(ui, 0, 1, "x", tx)), 7),
+    ];
+    for (index, (does, changes)) in steps.into_iter().enumerate() {
+        does(&mut person);
+        assert_eq!(person.window.state_mut().changes, changes, "{index}");
+    }
 }
 
 #[test]

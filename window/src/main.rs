@@ -1,7 +1,7 @@
 //! A window with a note, to try the field: `cargo run --release -- note.md`. It saves nothing.
-use rubric_window::field::{Field, HasField, view};
+use rubric_window::field::{self, Field, HasField, view};
 use rubric_window::markdown;
-use rune::{App, AppSpec, Ime, Tx};
+use rune::{App, AppSpec};
 
 struct Ui {
     field: Field,
@@ -22,7 +22,7 @@ fn open() -> Ui {
 }
 
 fn main() {
-    let app = App::new(AppSpec::new("Rubric", (800.0, 600.0), open, view)).on_ime(|ui: &mut Ui, event: &Ime, tx: &mut Tx| ui.field.ime(event, tx));
+    let app = App::new(AppSpec::new("Rubric", (800.0, 600.0), open, view)).on_ime(field::ime::<Ui>);
     app.handle().update(|_, tx| tx.focus("note", false));
     app.run();
 }

@@ -35,6 +35,33 @@ pub struct Field {
 pub trait HasField: 'static {
     fn field(&self) -> &Field;
     fn field_mut(&mut self) -> &mut Field;
+    /// The text of the field is another one now.
+    fn text_changed(&mut self, _tx: &mut Tx) {}
+}
+
+/// Does `f`, and tells the app if the text changed.
+fn edit<S: HasField>(state: &mut S, tx: &mut Tx, f: impl FnOnce(&mut Field, &mut Tx) -> bool) -> bool {
+    let changes = state.field().note.changes;
+    let done = f(state.field_mut(), tx);
+    if state.field().note.changes != changes {
+        state.text_changed(tx);
+    }
+    done
+}
+
+/// The app calls it in `App::on_ime`.
+pub fn ime<S: HasField>(state: &mut S, event: &Ime, tx: &mut Tx) -> bool {
+    edit(state, tx, |field, tx| field.ime(event, tx))
+}
+
+/// Writes a text where the one between two bytes was, and leaves the cursor after it.
+pub fn replace<S: HasField>(state: &mut S, from: usize, to: usize, text: &str, tx: &mut Tx) {
+    edit(state, tx, |field, tx| {
+        field.composed.clear();
+        field.note.replace(from, to, text);
+        field.changed(tx);
+        true
+    });
 }
 
 impl Field {
@@ -68,8 +95,7 @@ impl Field {
         }
     }
 
-    /// The app calls it in `App::on_ime`.
-    pub fn ime(&mut self, event: &Ime, tx: &mut Tx) -> bool {
+    fn ime(&mut self, event: &Ime, tx: &mut Tx) -> bool {
         if !self.is_focused {
             return false;
         }
@@ -89,13 +115,6 @@ impl Field {
         }
         self.changed(tx);
         true
-    }
-
-    /// Writes a text where the one between two bytes was, and leaves the cursor after it.
-    pub fn replace(&mut self, from: usize, to: usize, text: &str, tx: &mut Tx) {
-        self.composed.clear();
-        self.note.replace(from, to, text);
-        self.changed(tx);
     }
 
     fn changed(&mut self, tx: &mut Tx) {
@@ -194,7 +213,10 @@ struct Piece<'a> {
 }
 
 fn pressed<S: HasField>(state: &mut S, event: &KeyEvent, tx: &mut Tx) -> bool {
-    let field = state.field_mut();
+    edit(state, tx, |field, tx| press::<S>(field, event, tx))
+}
+
+fn press<S: HasField>(field: &mut Field, event: &KeyEvent, tx: &mut Tx) -> bool {
     let mods = event.mods;
     let unit = if mods.cmd { Unit::Line } else if mods.alt { Unit::Word } else { Unit::Letter };
     match &event.key {
@@ -227,10 +249,12 @@ fn pressed<S: HasField>(state: &mut S, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Command('v') => {
             tx.read_clipboard(|state: &mut S, clipboard, tx| {
-                let field = state.field_mut();
                 if !clipboard.text().is_empty() {
-                    field.note.insert(clipboard.text());
-                    field.changed(tx);
+                    edit(state, tx, |field, tx| {
+                        field.note.insert(clipboard.text());
+                        field.changed(tx);
+                        true
+                    });
                 }
             });
             return true;
