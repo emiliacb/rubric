@@ -14,6 +14,7 @@ unsafe extern "C" {
     fn rubric_undo(note: u64, out: *mut u32, places: usize) -> u32;
     fn rubric_redo(note: u64, out: *mut u32, places: usize) -> u32;
     fn rubric_look(note: u64, first: u32, count: u32, from: u32, to: u32, out: *mut u32, room: usize) -> u32;
+    fn rubric_link(note: u64, at: u32, out: *mut u32, places: usize) -> u32;
     fn rubric_styles(out: *mut u8, room: usize) -> u32;
 }
 
@@ -46,6 +47,13 @@ pub struct Part {
     pub text: Range<usize>,
     pub style: u32,
     pub hides: bool,
+}
+
+/// Something in the text that leads to `target`.
+#[derive(PartialEq)]
+pub struct Link {
+    pub range: Range<usize>,
+    pub target: String,
 }
 
 pub struct Note {
@@ -114,6 +122,14 @@ impl Note {
             Part { text: from..at, style: style & !HIDDEN, hides: style & HIDDEN != 0 }
         });
         Look { style: numbers[0], parts: parts.collect() }
+    }
+
+    /// The link that a byte touches.
+    pub fn link_at(&self, byte: usize) -> Option<Link> {
+        let mut out = [0_u32; 4];
+        let code = unsafe { rubric_link(self.core, byte as u32, out.as_mut_ptr(), out.len()) };
+        let [from, to, target_from, target_to] = out.map(|place| place as usize);
+        if code == DONE { Some(Link { range: from..to, target: read(self.core, target_from, target_to - target_from)? }) } else { None }
     }
 
     pub fn insert(&mut self, text: &str) {

@@ -20,7 +20,7 @@
 .rubric .bold { font-weight: 650; }
 .rubric .italic { font-style: italic; }
 .rubric .strike { text-decoration: line-through; }
-.rubric .link { color: var(--rubric-accent); }
+.rubric .link { color: var(--rubric-accent); cursor: pointer; }
 .rubric :is(.mark, .number, .task, .bullet) { color: var(--rubric-quiet); }
 .rubric .done:not(.task) { color: var(--rubric-quiet); text-decoration: line-through; }
 

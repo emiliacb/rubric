@@ -51,17 +51,20 @@ function pastHidden(line, at) {
 }
 
 /**
- * @param {{ core: string | URL | WebAssembly.Module, text?: string, marks?: boolean, onChange?: () => void }} options
- * `core` is rubric.wasm or its address, and with `marks` they are always seen.
+ * @param {{ core: string | URL | WebAssembly.Module, text?: string, marks?: boolean, onChange?: () => void, onLink?: (text: string) => void }} options
+ * `core` is rubric.wasm or its address, and with `marks` they are always seen. `onLink` gets the address of a link that is pressed, or the words between "[[" and "]]".
  */
-export async function createEditor(root, { core, text = "", marks = false, onChange = () => {} }) {
+export async function createEditor(root, { core, text = "", marks = false, onChange = () => {}, onLink = null }) {
   const module = core instanceof WebAssembly.Module ? core : await WebAssembly.compileStreaming(fetch(core));
-  return new Editor(root, new Note(module, text), { marks, onChange });
+  return new Editor(root, new Note(module, text), { marks, onChange, onLink });
 }
 
 export class Editor {
   #root;
   #onChange;
+  #onLink;
+  /** The link that the mouse is pressing. */
+  #link = null;
   #marks;
   #lines = [];
   /** Which parts are near what is seen. Only these are drawn with their styles. */
@@ -82,10 +85,11 @@ export class Editor {
   #dragging = false;
   #stop = new AbortController();
 
-  constructor(root, note, { marks, onChange }) {
+  constructor(root, note, { marks, onChange, onLink }) {
     this.#root = root;
     this.#marks = marks;
     this.#onChange = onChange;
+    this.#onLink = onLink;
     this.note = note;
     root.classList.add("rubric");
     root.contentEditable = "true";
@@ -112,6 +116,15 @@ export class Editor {
         this.#dress();
       });
     }
+    on(root, "mousedown", (event) => {
+      this.#link = this.#linkOf(event);
+      if (this.#link) event.preventDefault(); // the cursor stays where it is
+    });
+    on(root, "click", (event) => {
+      const link = this.#link;
+      this.#link = null;
+      if (link && event.detail < 2 && this.#linkOf(event)?.from === link.from) this.#onLink(link.text);
+    });
     on(root, "contentvisibilityautostatechange", ({ target, skipped }) => {
       // Chrome says it of every new part, also of the ones that are seen, so then it is measured.
       if (skipped) this.#seen.delete(target);
@@ -215,6 +228,19 @@ export class Editor {
   /** What is selected inside of one line stays as it is, so that a bold word is selected without its marks. */
   #past({ line, at }, other) {
     return { line, at: line === other.line && at !== other.at ? at : pastHidden(this.#lines[line], at) };
+  }
+
+  /** The link that the mouse opens: one where the cursor is not, or any with the command key. With alt the cursor goes in it. */
+  #linkOf({ target, clientX, clientY, button, altKey, shiftKey, ctrlKey, metaKey }) {
+    // A link always has a style, so it is never a text alone in its line.
+    if (!this.#onLink || button || altKey || shiftKey || target.parentNode?.parentNode?.parentNode !== this.#root) return null;
+    const { offsetNode, offset } = document.caretPositionFromPoint(clientX, clientY) ?? {};
+    const byte = this.#byteOf(offsetNode, offset);
+    const link = byte === null ? null : this.note.linkAt(byte);
+    if (!link || (isMac ? metaKey : ctrlKey)) return link;
+    const [from, to] = [this.note.anchor, this.note.head].sort((a, b) => a - b);
+    const isInside = document.activeElement === this.#root && from <= link.to && to >= link.from;
+    return this.#marks || isInside ? null : link;
   }
 
   /** Draws the styles of the lines that are seen, and hides their marks or shows them. */

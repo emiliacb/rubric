@@ -43,7 +43,7 @@ test("the other lines do not move when marks show", async () => {
   }
 });
 
-const mouse = (type, [x, y], clickCount = 1) => browser.cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount });
+const mouse = (type, [x, y], clickCount = 1, modifiers = 0) => browser.cdp("Input.dispatchMouseEvent", { type, x, y, modifiers, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount });
 const place = (word, at) => browser.value(`(() => {
   const texts = document.createTreeWalker(document.querySelector("#note"), NodeFilter.SHOW_TEXT);
   while (!texts.nextNode().data.includes(${JSON.stringify(word)}));
@@ -200,6 +200,44 @@ test("the cursor stays in the screen when what scrolls is around the note", asyn
     }
     await browser.value('document.querySelector("#around").remove()');
   }
+});
+
+test("a link is told when it is pressed", async () => {
+  const text = "x\none [two](https://a.b) three\n[[a page|four]]\nwww.a.b";
+  await start(text);
+  const links = () => browser.value("links");
+  const press = async ([x, y], modifiers) => {
+    for (const type of ["mousePressed", "mouseReleased"]) await mouse(type, [x, y], 1, modifiers);
+    await browser.value(FRAME);
+  };
+  const at = async (word) => {
+    const [x, y] = await place(word, 1);
+    return [x + 2, y];
+  };
+  await press(await at("two"));
+  await press(await at("four"));
+  await press(await at("www"));
+  expect(await links()).toEqual(["https://a.b", "a page", "www.a.b"]);
+  expect((await note()).at).toEqual([0, 0]);
+  await browser.value('document.querySelector("#note").blur()');
+  await press(await at("four"));
+  expect(await links()).toHaveLength(4);
+  expect(await browser.value("document.activeElement.id")).toBe("");
+  // Beside a link, and in one where the cursor is.
+  const [, low] = await at("four");
+  await press([400, low]);
+  expect((await note()).at).toEqual([46, 46]);
+  await press(await at("four"));
+  await press(await at("three"));
+  await press(await at("two"), 1);
+  expect(await links()).toHaveLength(4);
+  expect((await note()).at[0]).toBeWithin(7, 10);
+  await press(await at("two"), 4);
+  expect(await links()).toHaveLength(5);
+  await browser.value("editor.marks = true");
+  await press(await at("four"));
+  expect(await links()).toHaveLength(5);
+  expect(await both()).toEqual([text, text]);
 });
 
 test("nothing is marked as near when the note does not have the keys", async () => {
