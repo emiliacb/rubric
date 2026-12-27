@@ -99,6 +99,18 @@ impl Note {
         note
     }
 
+    /// Another text, with nothing to undo.
+    pub fn open(&mut self, text: &str) {
+        let mut other = Self::new(text);
+        // The names of the lines go on, so what Rune answers late of a line that was here finds none.
+        for line in &mut other.lines {
+            line.id += self.next_id;
+        }
+        other.next_id += self.next_id;
+        other.changes = self.changes + 1;
+        *self = other;
+    }
+
     /// The text with its line breaks as they were.
     pub fn text(&self) -> String {
         let mut text = String::new();

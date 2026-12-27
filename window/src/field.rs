@@ -4,10 +4,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use rune::text::TextHighlight;
-use rune::{Cx, Drag, El, GrowthSpec, Ime, InlineAlign, InlineBox, Key, KeyEvent, Phase, ScrollSpec, Span, SurfaceFit, TextDecoration, TextHit, TextStyle, Tx};
+use rune::{Cx, Drag, El, GrowthSpec, Ime, InlineAlign, InlineBox, Key, KeyEvent, Mods, Phase, ScrollSpec, Span, SurfaceFit, TextDecoration, TextHit, TextStyle, Tx};
 
-use crate::options::{self, Options};
 use crate::note::{Link, Look, Note, Unit, styles};
+use crate::options::{self, Options};
 use crate::style::{Colors, Sign, Style, Styler, Theme};
 
 /// Answers what is drawn for an address.
@@ -20,6 +20,10 @@ pub struct Field {
     pub theme: Theme,
     /// The key of the element of the app that scrolls, if the field is as high as its text. Without it the field fills its place, and scrolls.
     pub scroller: Option<String>,
+    /// The height where the field stops growing, in points. It is as high as its text up to there, and then it scrolls.
+    pub limit: Option<f32>,
+    /// What is seen while there is no text.
+    pub hint: String,
     /// What is drawn for the address of a picture. It is seen as a link if there is none, or if it could not be read.
     pub picture: Pictures,
     pub(crate) options: Options,
@@ -69,6 +73,10 @@ pub trait HasField: 'static {
     fn text_changed(&mut self, _tx: &mut Tx) {}
     /// The keys go to the field now, or no more.
     fn focus_changed(&mut self, _is_focused: bool, _tx: &mut Tx) {}
+    /// Enter was pressed. Answers whether the app took it, as to send. If not, it breaks the line.
+    fn enter_pressed(&mut self, _tx: &mut Tx) -> bool {
+        false
+    }
     /// A link was pressed: its address, or the words between "[[" and "]]".
     fn link_pressed(&mut self, _link: &str, _tx: &mut Tx) {}
     /// A plugin is asked. The app gives what it answers with `options::answered` and the same number.
@@ -106,7 +114,16 @@ pub fn replace<S: HasField>(state: &mut S, from: usize, to: usize, text: &str, t
 
 impl Field {
     pub fn new(key: &'static str, text: &str, styler: Styler) -> Self {
-        Self { note: Note::new(text), shows_marks: false, theme: Theme::default(), scroller: None, picture: Box::new(|_| None), options: Options::default(), key, styles: styles(), styler, composed: String::new(), is_focused: false, held: None, pressed: 0, link: None, before: None, width: 0.0, cursor: [0.0; 4], column: None }
+        Self { note: Note::new(text), shows_marks: false, theme: Theme::default(), scroller: None, limit: None, hint: String::new(), picture: Box::new(|_| None), options: Options::default(), key, styles: styles(), styler, composed: String::new(), is_focused: false, held: None, pressed: 0, link: None, before: None, width: 0.0, cursor: [0.0; 4], column: None }
+    }
+
+    /// Another text, as when a message was sent: nothing of the one before can be undone.
+    pub fn open(&mut self, text: &str, tx: &mut Tx) {
+        self.note.open(text);
+        self.composed.clear();
+        self.options.close();
+        (self.held, self.link) = (None, None);
+        self.changed(tx);
     }
 
     /// The text of a line as it is seen, without the marks that hide.
@@ -307,7 +324,8 @@ struct Piece<'a> {
 }
 
 fn pressed<S: HasField>(state: &mut S, event: &KeyEvent, tx: &mut Tx) -> bool {
-    options::pressed(state, event, tx) || edit(state, tx, |field, tx| press::<S>(field, event, tx))
+    let is_enter = event.key == Key::Enter && event.mods == Mods::NONE && state.field().composed.is_empty();
+    options::pressed(state, event, tx) || is_enter && state.enter_pressed(tx) || edit(state, tx, |field, tx| press::<S>(field, event, tx))
 }
 
 fn press<S: HasField>(field: &mut Field, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -688,7 +706,14 @@ pub fn view<S: HasField>(state: &S, cx: &mut Cx<S>) -> El {
         move |state: &S, index| line::<S>(state.field(), index, &places, &colors),
     );
     let place = rune::col().key(field.key).w_full();
-    let place = if field.scroller.is_none() { place.h_full().scroll(ScrollSpec::default()) } else { place };
+    let place = match (&field.scroller, field.limit) {
+        (Some(_), _) => place,
+        (None, Some(limit)) => place.max_h(limit).scroll(ScrollSpec::default()),
+        (None, None) => place.h_full().scroll(ScrollSpec::default()),
+    };
+    let is_empty = field.composed.is_empty() && note.lines.len() == 1 && note.lines[0].text.is_empty();
+    let font = TextStyle::new(theme.size, 400.0).family(theme.font).lh((theme.size * theme.height).round());
+    let hint = is_empty.then(|| rune::text(field.hint.as_str()).font(font).color(colors.quiet).truncate().pin(Some(0.0), Some(0.0), Some(0.0), None));
     place
         .padding(theme.padding)
         .fill(colors.back)
@@ -702,5 +727,5 @@ pub fn view<S: HasField>(state: &S, cx: &mut Cx<S>) -> El {
         })
         .on_key(pressed::<S>)
         .on_drag(dragged::<S>)
-        .child(rows)
+        .child(rune::col().w_full().child(rows).children(hint))
 }
