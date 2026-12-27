@@ -1,0 +1,151 @@
+/// The space where a plugin completes what is written. A plugin is a manifest with its address and what starts its questions, and the program that has the note does each request.
+/// A manifest and an answer come as fields, with `BETWEEN` after each one: who calls reads their JSON, and what they say is checked here.
+namespace rubric
+
+/// No text in UTF-8 has it.
+priv const BETWEEN: u8 = 0xff
+
+/// Bytes of a manifest or of an answer.
+priv const LIMIT: u64 = 1_048_576
+priv const OPTION_LIMIT: u64 = 100
+/// What is written after what starts a question is asked only up to here, so that a mark that is left alone does not ask at each key.
+priv const WORDS_LIMIT: u64 = 200
+
+/// Why something of a plugin cannot be used.
+priv struct Wrong { why: str }
+
+/// `starts`, some words and `ends`. Without `ends` the words have no blank, and `starts` is the first of its word.
+priv struct Complete { starts: std.bytes.Bytes, ends: std.bytes.Bytes, path: std.bytes.Bytes }
+
+/// The question that is where the cursor is. What is chosen takes the place from `from` to `to`, and the words end at the cursor.
+@derive(Copy) priv struct Asked { index: u64, from: u64, words: u64, to: u64 }
+
+/// Fields of one line, with nothing that is not seen.
+priv fn fields_of(bytes: [u8]) -> Vec<std.bytes.Bytes> fails { Wrong } {
+    if bytes.len() > LIMIT { fail Wrong { why: "it has more than one megabyte" } }
+    let out: Vec<std.bytes.Bytes> = []
+    let from: u64 = 0
+    while from < bytes.len() {
+        let to = std.bytes.find_byte(bytes, from, bytes.len(), BETWEEN)
+        if !std.bytes.is_valid_utf8(bytes[from..to]) { fail Wrong { why: "it is not UTF-8" } }
+        for i in from..to { if bytes[i] < ' ' || bytes[i] == 0x7f { fail Wrong { why: "a text has more than one line" } } }
+        out.push(copy_of(bytes[from..to]))
+        from = to + 1
+    }
+    out
+}
+
+/// Whether the words can be put after it, and it cannot leave the address of its plugin.
+priv fn is_path(path: [u8]) -> bool {
+    if path.len() == 0 || path[0] != '/' { return false }
+    for i in 0..path.len() {
+        let c = path[i]
+        if c <= ' ' || c >= 0x7f || c is '\\' | '#' | '%' || i > 0 && c == path[i - 1] && c is '/' | '.' { return false }
+    }
+    true
+}
+
+/// The fields are the name, the address, and `starts`, `ends` and `route` of each thing that it completes.
+priv fn completes_of(manifest: [u8]) -> Vec<Complete> fails { Wrong } {
+    let fields = fields_of(manifest)?
+    if fields.len() < 2 || fields.len() % 3 != 2 || fields[0].is_empty() { fail Wrong { why: "it needs a name and an address" } }
+    let address = fields[1].view_of()
+    let is_own = std.bytes.starts_with(address, "/") && !std.bytes.starts_with(address, "//")
+    if !is_own && !std.bytes.starts_with(address, "http://") && !std.bytes.starts_with(address, "https://") { fail Wrong { why: "its address does not start with / or https://" } }
+    let out: Vec<Complete> = []
+    let i: u64 = 2
+    while i < fields.len() {
+        let route = fields[i + 2].view_of()
+        if fields[i].is_empty() { fail Wrong { why: "it completes something without `starts`" } }
+        if !std.bytes.starts_with(route, "GET ") || !is_path(route[4..route.len()]) { fail Wrong { why: "a route is not as GET /find?q=" } }
+        let path = copy_of(address)
+        path.push_bytes(route[4..route.len()])
+        out.push(Complete { starts: copy_of(fields[i].view_of()), ends: copy_of(fields[i + 1].view_of()), path: move path })
+        i += 3
+    }
+    out
+}
+
+/// Why a manifest cannot be used, or nothing if it can.
+pub fn why_not(manifest: [u8]) -> Option<str> {
+    try {
+        let _ = completes_of(manifest)?
+        .None
+    } catch { Wrong { why } => .Some(why.clone()) }
+}
+
+priv fn ask(n: Note, completes: Vec<Complete>) -> Option<Asked> {
+    if n.anchor != n.head { return .None }
+    let text = n.text.view_of()
+    let start = start_of_line(text, n.head)
+    let end = end_of_line(text, n.head, text.len())
+    let found: Option<Asked> = .None
+    for index in 0..completes.len() {
+        let c = completes.get_view(index) ?? continue
+        let from = last_of(text, start, n.head, c.starts.view_of())
+        let .Some(from) = from else { continue }
+        if found is .Some(other) && other.from >= from { continue }
+        let words = from + c.starts.len()
+        if n.head - words > WORDS_LIMIT { continue }
+        if c.ends.is_empty() {
+            let is_first = from == start || is_space(text[from - 1])
+            if is_first && std.bytes.find_byte2(text, words, n.head, ' ', '\t') == n.head { found = .Some(Asked { index, from, words, to: n.head }) }
+            continue
+        }
+        if std.bytes.find(text, words, n.head, c.ends.view_of()) < n.head { continue }
+        // If it is closed already all of it changes, but not what another one closes.
+        let close = std.bytes.find(text, n.head, end, c.ends.view_of())
+        let is_closed = close < end && std.bytes.find(text, n.head, close, c.starts.view_of()) == close
+        found = .Some(Asked { index, from, words, to: if is_closed { close + c.ends.len() } else { n.head } })
+    }
+    found
+}
+
+/// Where the last `mark` before `to` starts.
+priv fn last_of(text: [u8], from: u64, to: u64, mark: [u8]) -> Option<u64> {
+    let at = to
+    while at >= from + mark.len() {
+        if std.bytes.eq(text[at - mark.len()..at], mark) { return .Some(at - mark.len()) }
+        at -= 1
+    }
+    .None
+}
+
+priv fn hex(n: u8) -> u8 { if n < 10 { '0' + n } else { 'A' + n - 10 } }
+
+/// The path that is asked for the words before the cursor, if they start a question.
+pub fn Note.question(n: Note, manifest: [u8]) -> Option<std.bytes.Bytes> {
+    let completes = completes_of(manifest) ?? return .None
+    let .Some(asked) = ask(n, completes) else { return .None }
+    let path = copy_of(completes[asked.index].path.view_of())
+    for i in asked.words..n.head {
+        let c = n.text.byte(i)
+        if std.text.is_ascii_alnum(c) || c is '-' | '_' | '.' | '~' { path.push_byte(c) } else {
+            path.push_byte('%')
+            path.push_byte(hex(c / 16))
+            path.push_byte(hex(c % 16))
+        }
+    }
+    .Some(path)
+}
+
+/// How many options of an answer are shown. Its fields are the title, the text and what is written of each one. It is nothing if any of them is wrong.
+pub fn options_in(answer: [u8]) -> Option<u64> {
+    let fields = fields_of(answer) ?? return .None
+    if fields.len() % 3 != 0 { return .None }
+    for i in 0..fields.len() { if i % 3 != 1 && fields[i].is_empty() { return .None } }
+    .Some(std.num.min(fields.len() / 3, OPTION_LIMIT))
+}
+
+/// Writes what was chosen, with what starts and ends it, in the place of the question.
+pub fn Note.choose(mut n: Note, manifest: [u8], chosen: std.bytes.Bytes) -> Option<Change> {
+    let completes = completes_of(manifest) ?? return .None
+    let .Some(asked) = ask(n, completes) else { return .None }
+    let c = completes[asked.index]
+    if !c.ends.is_empty() && std.bytes.find(chosen.view_of(), 0, chosen.len(), c.ends.view_of()) < chosen.len() { return .None }
+    let all = std.bytes.Bytes.new()
+    all.push_bytes(c.starts.view_of())
+    all.push_bytes(chosen.view_of())
+    all.push_bytes(c.ends.view_of())
+    n.replace(asked.from, asked.to, all, .Other)
+}
