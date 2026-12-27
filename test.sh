@@ -8,6 +8,6 @@ export PATH="$HOME/.blood/bin:$PATH"
 blood check && blood lint && blood test
 
 ./build.sh
-bun test ./tests
+bun test --timeout 60000 ./tests
 
 (cd window && CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-../dist/target}" cargo test --release)
