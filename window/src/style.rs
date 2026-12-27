@@ -19,6 +19,10 @@ pub struct Theme {
     /// How long the content of a card takes to be seen when it arrives, and the card of a link under the mouse, in seconds.
     pub time_picture: f32,
     pub time_peek: f32,
+    /// How long a card takes to answer to a press.
+    pub time_press: f32,
+    /// How round the corners of the cards and of the list are.
+    pub radius: f32,
     /// The colors when the system is light, and when it is dark.
     pub light: Colors,
     pub dark: Colors,
@@ -26,7 +30,7 @@ pub struct Theme {
 
 impl Default for Theme {
     fn default() -> Self {
-        Self { font: Family::Sans, size: 18.0, height: 1.5, padding: 20.0, picture_height: 480.0, card_height: 112.0, card_width: 612.0, time_picture: 0.2, time_peek: 0.15, light: Colors::new(false), dark: Colors::new(true) }
+        Self { font: Family::Sans, size: 18.0, height: 1.5, padding: 20.0, picture_height: 480.0, card_height: 112.0, card_width: 612.0, time_picture: 0.2, time_peek: 0.15, time_press: 0.12, radius: 8.0, light: Colors::new(false), dark: Colors::new(true) }
     }
 }
 
@@ -38,12 +42,16 @@ pub struct Colors {
     pub accent: Color,
     pub fill: Color,
     pub line: Color,
+    /// Behind what is selected. Without one it is a light `accent`.
+    pub selection: Option<Color>,
+    /// Behind a card. Without one it is `back`.
+    pub card: Option<Color>,
 }
 
 impl Colors {
     pub fn new(is_dark: bool) -> Self {
         let [back, text, quiet, accent, fill, line] = if is_dark { [0x0012_1212, 0x00ee_eeee, 0x008c_8c8c, 0x007a_a7ff, 0x0026_2626, 0x003a_3a3a] } else { [0x00ff_ffff, 0x0011_1111, 0x008a_8a8a, 0x0025_63eb, 0x00f2_f2f2, 0x00dc_dcdc] }.map(Color::srgb);
-        Self { back, text, quiet, accent, fill, line }
+        Self { back, text, quiet, accent, fill, line, selection: None, card: None }
     }
 }
 

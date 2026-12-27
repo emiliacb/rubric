@@ -1,11 +1,11 @@
 /** What is out of the note and beside something of it, as the list of options. */
-const COLORS = ["accent", "back", "fill", "line", "quiet", "card-height", "card-width", "time-peek", "time-picture"].map((name) => `--rubric-${name}`);
+const STYLES = ["accent", "back", "fill", "line", "quiet", "radius", "card-height", "card-width", "card-fill", "time-peek", "time-picture", "time-press"].map((name) => `--rubric-${name}`);
 
-/** Gives it the colors and the font that the program gave to the note. */
+/** Gives it the styles that the program gave to the note. */
 export function dressAs(root, element) {
   if (!element.isConnected) root.after(element);
   const style = getComputedStyle(root);
-  for (const name of COLORS) element.style.setProperty(name, style.getPropertyValue(name));
+  for (const name of STYLES) element.style.setProperty(name, style.getPropertyValue(name));
   element.style.font = style.font;
 }
 

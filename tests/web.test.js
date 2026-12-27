@@ -726,6 +726,24 @@ test("a touch on a link shows its card, and a touch on the card opens it", async
   expect(await browser.value("links")).toEqual(["a"]);
 });
 
+test("the styles of the program are the ones of the cards, the list and what is selected", async () => {
+  await startCards("[[a]]\nsee [[b]] too");
+  await answer(0, { title: "A" });
+  await browser.value(`(() => { for (const [name, value] of Object.entries({ back: "rgb(1, 2, 3)", accent: "rgb(9, 9, 9)", radius: "3px", "card-height": "50px", "card-width": "200px", "time-press": "70ms", "time-peek": "80ms" })) editor.note && document.querySelector("#note").style.setProperty("--rubric-" + name, value); })()`);
+  const look = (what, part, names) => browser.value(`(() => { const style = getComputedStyle(document.querySelector("${what}"), ${part}); return ${JSON.stringify(names)}.map((name) => style[name]); })()`);
+  const card = ["200px", "50px", "3px", "rgb(1, 2, 3)", "0.07s"];
+  const names = ["width", "height", "borderRadius", "backgroundColor", "transitionDuration"];
+  expect(await look("#note .rubric-card", null, names)).toEqual(card);
+  expect(await look("#note > div > div", '"::selection"', ["backgroundColor"])).toEqual(["color(srgb 0.0352941 0.0352941 0.0352941 / 0.3)"]);
+  const [x, y] = await browser.value('(() => { const { x, y } = document.querySelectorAll("#note .link:not(.hidden)")[1].getBoundingClientRect(); return [x + 3, y + 8]; })()');
+  await browser.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  await browser.value("new Promise((done) => setTimeout(done, 350))");
+  await answer(1, { title: "B" });
+  await browser.value("new Promise((done) => setTimeout(done, 150))");
+  expect(await look(".rubric-peek .rubric-card", null, names)).toEqual(card);
+  expect((await look(".rubric-peek", null, ["transitionDuration"]))[0]).toContain("0.08s");
+});
+
 test("the files that are built are enough", async () => {
   const seen = await browser.value(`(async () => {
     const { createEditor } = await import("/dist/rubric.js");

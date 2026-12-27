@@ -172,6 +172,6 @@ pub fn options<S: HasField>(state: &S, cx: &mut Cx<S>) -> Option<El> {
         let row = if choice.text.is_empty() { row } else { row.child(rune::text(choice.text.as_str()).font(font(0.85)).color(colors.quiet).truncate().max_w(theme.size * 9.0)) };
         row.on_press(move |state: &mut S, tx: &mut Tx| choose(state, index, tx))
     });
-    let list = rune::col().key("rubric-options").role("listbox").max_h(theme.size * 16.0).max_w(theme.size * 24.0).scroll(ScrollSpec::default()).padding(4.0).fill(colors.back).border(1.0, colors.line).radius(8.0).shadow(4.0, 16.0, rune::Color::srgb(0).alpha(0.12));
+    let list = rune::col().key("rubric-options").role("listbox").max_h(theme.size * 16.0).max_w(theme.size * 24.0).scroll(ScrollSpec::default()).padding(4.0).fill(colors.back).border(1.0, colors.line).radius(theme.radius).shadow(4.0, 16.0, rune::Color::srgb(0).alpha(0.12));
     Some(list.preserve_focus_on_press(true).children(rows).anchored_rect(field.cursor, Side::Bottom, Align::Start, 0.0))
 }

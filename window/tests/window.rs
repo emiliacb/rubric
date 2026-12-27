@@ -941,6 +941,27 @@ fn the_app_says_the_size_and_the_colors() {
 }
 
 #[test]
+fn the_app_says_how_a_card_and_what_is_selected_look() {
+    let mut person = person_with_cards("abcdefgh\n[[a]]\nend");
+    let light = Colors { selection: Some(rune::Color::srgb(0x00aa_0000)), card: Some(rune::Color::srgb(0x0000_bb00)), ..Colors::new(false) };
+    person.window.update(|ui, tx| {
+        ui.field.theme = Theme { card_height: 60.0, card_width: 200.0, radius: 0.0, light, ..Theme::default() };
+        tx.focus("note", false);
+    });
+    person.key("shift+down");
+    // Rune takes some frames to go from one color to another.
+    person.window.step_frames(90).unwrap();
+    let picture = person.window.read_rgba_buffer().unwrap();
+    // The window has two dots for each point.
+    let color_at = |x: usize, y: usize| picture.bytes[(y * 2 * picture.width as usize + x * 2) * 4..][..3].to_vec();
+    assert_eq!(color_at(24, 22), [0xaa, 0, 0]);
+    // The card starts 5 points below the two lines.
+    assert_eq!(color_at(215, 85), [0, 0xbb, 0]);
+    assert_eq!(color_at(215, 133), [0, 0xbb, 0]);
+    assert_eq!([color_at(225, 100), color_at(215, 144)], [[255; 3], [255; 3]]);
+}
+
+#[test]
 fn a_link_is_told_when_it_is_pressed() {
     let text = "x\none [two](https://a.b) three\n[[a page|four]]";
     let mut person = Person::new(text);

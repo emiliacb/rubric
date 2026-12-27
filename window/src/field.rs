@@ -623,7 +623,7 @@ fn words(field: &Field, pieces: &[Piece], whole: &Style, index: usize, places: &
         }
         let (low, high) = (low.max(piece.from), high.min(piece.from + piece.size));
         if low < high {
-            words.highlights.push(TextHighlight::new(from + low - piece.from..from + high - piece.from, colors.accent.alpha(0.3)).radius(0.0));
+            words.highlights.push(TextHighlight::new(from + low - piece.from..from + high - piece.from, colors.selection.unwrap_or(colors.accent.alpha(0.3))).radius(0.0));
         }
     }
     words

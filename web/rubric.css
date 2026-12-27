@@ -5,17 +5,23 @@
   --rubric-fill: light-dark(#f2f2f2, #262626);
   --rubric-line: light-dark(#dcdcdc, #3a3a3a);
   --rubric-cursor: var(--rubric-accent);
+  --rubric-selection: color-mix(in srgb, var(--rubric-accent) 30%, transparent);
+  --rubric-radius: 8px;
   --rubric-picture-height: 480px;
   --rubric-card-height: 6.2em;
   --rubric-card-width: 34em;
+  --rubric-card-fill: var(--rubric-back);
   --rubric-time-picture: 200ms;
   --rubric-time-peek: 150ms;
+  --rubric-time-press: 120ms;
   caret-color: var(--rubric-cursor);
   overflow: auto;
   outline: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.rubric ::selection { background: var(--rubric-selection); }
 
 /* The only part is always drawn, so a small field has its own height from the start. */
 .rubric > div:not(:only-child) {
@@ -66,12 +72,14 @@
   overflow: hidden;
   position: relative;
   border: 1px solid var(--rubric-line);
-  border-radius: 8px;
-  background: var(--rubric-back);
+  border-radius: var(--rubric-radius);
+  background: var(--rubric-card-fill);
   cursor: pointer;
   user-select: none;
   white-space: normal;
+  transition: scale var(--rubric-time-press) cubic-bezier(0.23, 1, 0.32, 1);
 }
+.rubric-card:active { scale: 0.98; }
 .rubric-card::part(words) { flex: 1; min-width: 0; padding: 0.6em 0.9em; line-height: 1.4; }
 .rubric-card::part(title), .rubric-card::part(text) { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; }
 .rubric-card::part(title) { -webkit-line-clamp: 1; font-weight: 600; }
@@ -109,7 +117,7 @@
   transition: opacity var(--rubric-time-peek) cubic-bezier(0.23, 1, 0.32, 1), scale var(--rubric-time-peek) cubic-bezier(0.23, 1, 0.32, 1);
 }
 @starting-style { .rubric-peek:popover-open { opacity: 0; scale: 0.97; } }
-@media (prefers-reduced-motion: reduce) { .rubric-peek { scale: 1 !important; } }
+@media (prefers-reduced-motion: reduce) { .rubric-peek, .rubric-card { scale: 1 !important; } }
 .rubric-peek .rubric-card { width: 100%; margin: 0.3em 0; box-shadow: 0 4px 16px rgb(0 0 0 / 0.12); }
 
 /* What is completed. It is out of the note, and gets the colors and the font of it. */
@@ -124,7 +132,7 @@
   padding: 4px;
   overflow: auto;
   border: 1px solid var(--rubric-line);
-  border-radius: 8px;
+  border-radius: var(--rubric-radius);
   background: var(--rubric-back);
   color: inherit;
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.12);

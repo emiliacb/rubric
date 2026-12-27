@@ -120,7 +120,7 @@ pub(crate) fn draw<S: HasField>(field: &Field, path: String, words: String, colo
         let size = picture.size.or_else(|| picture.image.intrinsic_size())?;
         let high = theme.card_height;
         let scale = (theme.card_width.min(if field.width > 0.0 { field.width } else { f32::INFINITY }) * 0.4 / size[0]).min(high / size[1]).min(1.0);
-        Some(rune::el().size(size[0] * scale, high).fill(colors.fill).corners([0.0, 8.0, 8.0, 0.0]).pixels_fit(picture.image.pixels(), SurfaceFit::Fit).key("picture").transition(arrives))
+        Some(rune::el().size(size[0] * scale, high).fill(colors.fill).corners([0.0, theme.radius, theme.radius, 0.0]).pixels_fit(picture.image.pixels(), SurfaceFit::Fit).key("picture").transition(arrives))
     });
     let play = ready.filter(|card| card.is_video).map(|_| {
         let side = theme.size * 1.6;
@@ -128,11 +128,13 @@ pub(crate) fn draw<S: HasField>(field: &Field, path: String, words: String, colo
         rune::el().size(side, side).radius(side / 2.0).fill(rune::Color::srgb(0).alpha(0.55)).child(sign).pin(None, None, Some(theme.size * 0.5), Some(theme.size * 0.5))
     });
     let said = rune::col().key(if ready.is_some() { "ready" } else { "waits" }).transition(arrives).grow(1.0).min_w(0.0).shrink().px(theme.size * 0.9).py(theme.size * 0.6).gap(theme.size * 0.2).child(title).children(about);
-    let card = rune::row().key(format!("card {path}")).role("link").label(words.clone()).w_full().max_w(theme.card_width).h(theme.card_height).fill(colors.back).border(1.0, colors.line).radius(8.0).cursor(rune::Cursor::Pointer).preserve_focus_on_press(true);
+    let card = rune::row().key(format!("card {path}")).role("link").label(words.clone()).w_full().max_w(theme.card_width).h(theme.card_height).fill(colors.card.unwrap_or(colors.back)).border(1.0, colors.line).radius(theme.radius).cursor(rune::Cursor::Pointer).preserve_focus_on_press(true);
     let card = card.on_mount(move |state: &mut S, tx| ask(state, &path, tx)).on_press(move |state: &mut S, tx: &mut Tx| {
         state.field_mut().peek.close();
         state.link_pressed(&words, tx);
     });
+    let press = Spring::smooth(theme.time_press, 0.0);
+    let card = card.press_scale(0.98).press_motion(press, press);
     let card = if is_over { card.shadow(4.0, 16.0, rune::Color::srgb(0).alpha(0.12)) } else { card };
     rune::el().w_full().py(space(field)).child(card.child(said).children(picture).children(play))
 }
