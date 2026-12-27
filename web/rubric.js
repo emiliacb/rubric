@@ -292,6 +292,12 @@ export class Editor {
     return place && this.note.byteOf(place);
   }
 
+  /** The byte that is at a point of the window, or null if none of the note is. */
+  #byteAt(x, y) {
+    const { offsetNode, offset } = document.caretPositionFromPoint(x, y) ?? {};
+    return this.#byteOf(offsetNode, offset);
+  }
+
   #placeOf(node, offset) {
     if (!node || !this.#root.contains(node)) return null;
     if (node === this.#root || node.parentNode === this.#root) {
@@ -347,8 +353,7 @@ export class Editor {
     }
     // A link always has a style, so it is never a text alone in its line.
     if (!this.#onLink || button || altKey || shiftKey || target.parentNode?.parentNode?.parentNode !== this.#root) return null;
-    const { offsetNode, offset } = document.caretPositionFromPoint(clientX, clientY) ?? {};
-    const byte = this.#byteOf(offsetNode, offset);
+    const byte = this.#byteAt(clientX, clientY);
     const link = byte === null ? null : this.note.linkAt(byte);
     if (!link || (isMac ? metaKey : ctrlKey)) return link;
     const [from, to] = [this.note.anchor, this.note.head].sort((a, b) => a - b);
@@ -360,8 +365,7 @@ export class Editor {
   #peekOf({ target, clientX, clientY }) {
     if (this.#marks || this.#composing || this.#cards.isEmpty || !this.#root.contains(target) || target.parentNode?.parentNode?.parentNode !== this.#root) return null;
     if (target.parentNode.querySelector(":scope > .rubric-card")) return null;
-    const { offsetNode, offset } = document.caretPositionFromPoint(clientX, clientY) ?? {};
-    const byte = this.#byteOf(offsetNode, offset);
+    const byte = this.#byteAt(clientX, clientY);
     const link = byte === null ? null : this.note.linkAt(byte);
     const path = link && this.#cards.pathOf(byte, false);
     if (!path) return null;
@@ -723,8 +727,7 @@ export class Editor {
   #drop(event) {
     event.preventDefault();
     const { note } = this;
-    const { offsetNode, offset } = document.caretPositionFromPoint(event.clientX, event.clientY) ?? {};
-    let at = this.#byteOf(offsetNode, offset);
+    let at = this.#byteAt(event.clientX, event.clientY);
     const text = this.#dragging ? note.selected : event.dataTransfer.getData("text/plain");
     if (at === null) return;
     if (!this.#dragging && picturesOf(event.dataTransfer).length) {
