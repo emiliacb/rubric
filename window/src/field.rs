@@ -1,4 +1,8 @@
 //! The field where a note is written. Rune draws and gives the keys, and the core has the text.
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use rune::text::TextHighlight;
 use rune::{Cx, Drag, El, GrowthSpec, Ime, InlineAlign, InlineBox, Key, KeyEvent, Phase, ScrollSpec, Span, TextDecoration, TextHit, TextStyle, Tx};
 
@@ -140,11 +144,13 @@ impl Field {
 
     /// The byte of the note where a letter that is seen is.
     fn byte_of(&self, id: &str, at: usize) -> Option<usize> {
-        let id = id.parse::<u64>().ok()?;
+        // A cell of a table has also where it starts.
+        let (id, start) = id.split_once(':').unwrap_or((id, "0"));
+        let (id, start) = (id.parse::<u64>().ok()?, start.parse::<usize>().ok()?);
         let line = self.note.lines.iter().position(|line| line.id == id)?;
         let mut left = at;
         let mut byte = 0;
-        for piece in &self.pieces(line, self.note.look(line, self.near()), self.note.place_of(self.note.head)) {
+        for piece in self.pieces(line, self.note.look(line, self.near()), self.note.place_of(self.note.head)).iter().filter(|piece| piece.from >= start) {
             if left == 0 && self.sign_of(piece).is_some() {
                 return Some(self.note.byte_of(line, piece.from));
             }
@@ -179,6 +185,13 @@ impl Field {
         let mut style = Style::default();
         self.change(piece.style, &Colors::new(false), &mut style);
         style.sign.filter(|_| piece.hides)
+    }
+
+    /// Whether it is the space between two cells.
+    fn is_gap(&self, piece: &Piece) -> bool {
+        let mut style = Style::default();
+        self.change(piece.style, &Colors::new(false), &mut style);
+        style.is_gap && piece.hides
     }
 
     /// What a line is made of, with what is composed in its place.
@@ -373,50 +386,63 @@ fn select_to<S: HasField>(field: &Field, drag: &Drag, tx: &mut Tx) {
     });
 }
 
-/// The line and the byte in it of the cursor, and of the two ends of what is selected.
+/// The line and the byte in it of the cursor, and of the two ends of what is selected, and how wide the columns of the tables are.
 struct Places {
     cursor: (usize, usize),
     from: (usize, usize),
     to: (usize, usize),
+    /// By the first line of each table. They are measured when one of its lines is drawn.
+    columns: RefCell<HashMap<usize, Rc<Vec<f32>>>>,
 }
 
-fn line<S: HasField>(field: &Field, index: usize, places: &Places, colors: &Colors) -> El {
-    let note = &field.note;
-    let look = note.look(index, field.near());
-    let whole = field.style_of(&look, colors);
-    let theme = field.theme;
+/// What Rune needs to draw the words of some pieces.
+struct Words {
+    text: String,
+    spans: Vec<Span>,
+    struck: Vec<TextDecoration>,
+    highlights: Vec<TextHighlight>,
+    signs: Vec<(usize, Sign)>,
+    cursor: usize,
+}
+
+impl Words {
+    fn draw(self, id: String, whole: &Style, theme: &Theme, colors: &Colors) -> El {
+        let ink = whole.color.unwrap_or(colors.text);
+        rune::text(self.text).key(id).font(font(whole, theme)).color(ink).wrap_anywhere().spans(self.spans).text_decorations(self.struck).text_highlights(self.highlights)
+    }
+}
+
+fn font(whole: &Style, theme: &Theme) -> TextStyle {
     let size = theme.size * whole.size;
-    let height = (size * theme.height).round();
+    TextStyle::new(size, whole.weight).family(theme.font).lh((size * theme.height).round())
+}
+
+fn words(field: &Field, pieces: &[Piece], whole: &Style, index: usize, places: &Places, colors: &Colors) -> Words {
     let ink = whole.color.unwrap_or(colors.text);
-    let (cursor_line, cursor_at) = places.cursor;
+    let cursor_at = places.cursor.1;
     let low = if places.from.0 < index { 0 } else if places.from.0 == index { places.from.1 } else { usize::MAX };
     let high = if places.to.0 > index { usize::MAX } else if places.to.0 == index { places.to.1 } else { 0 };
-    let pieces = field.pieces(index, look, places.cursor);
-    let is_blank = !pieces.is_empty() && pieces.iter().all(|piece| piece.hides);
-
-    let mut text = String::new();
-    let (mut spans, mut struck, mut highlights, mut signs) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let mut cursor = 0;
-    for piece in &pieces {
+    let mut words = Words { text: String::new(), spans: Vec::new(), struck: Vec::new(), highlights: Vec::new(), signs: Vec::new(), cursor: 0 };
+    for piece in pieces {
         let mut style = Style { size: 1.0, ..whole.clone() };
         field.change(piece.style, colors, &mut style);
-        let from = text.len();
+        let from = words.text.len();
         if let Some(sign) = field.sign_of(piece) {
-            signs.push((from, sign));
+            words.signs.push((from, sign));
         }
         if !piece.is_drawn {
             continue;
         }
-        text.push_str(piece.text);
-        let range = from..text.len();
+        words.text.push_str(piece.text);
+        let range = from..words.text.len();
         let is_composed = piece.size == 0 && !piece.text.is_empty();
-        if piece.from <= cursor_at && cursor_at <= piece.from + piece.size && (cursor == 0 || is_composed) {
-            cursor = if is_composed { text.len() } else { from + cursor_at - piece.from };
+        if piece.from <= cursor_at && cursor_at <= piece.from + piece.size && (words.cursor == 0 || is_composed) {
+            words.cursor = if is_composed { words.text.len() } else { from + cursor_at - piece.from };
         }
         if range.is_empty() {
             continue;
         }
-        let mut span = Span::new(from, text.len()).weight(style.weight).size(size * style.size).color(if piece.hides { ink.alpha(0.0) } else { style.color.unwrap_or(ink) });
+        let mut span = Span::new(from, words.text.len()).weight(style.weight).size(field.theme.size * whole.size * style.size).color(if piece.hides { ink.alpha(0.0) } else { style.color.unwrap_or(ink) });
         if style.is_italic {
             span = span.italic();
         }
@@ -426,26 +452,96 @@ fn line<S: HasField>(field: &Field, index: usize, places: &Places, colors: &Colo
         if let (Some(fill), None, false) = (style.fill, whole.fill, piece.hides) {
             span = span.bg(fill, 0.0);
         }
-        spans.push(span);
+        words.spans.push(span);
         if style.is_struck && !piece.hides {
-            struck.push(TextDecoration::strikethrough(range.clone()));
+            words.struck.push(TextDecoration::strikethrough(range.clone()));
         }
         if is_composed {
-            highlights.push(TextHighlight::new(range, colors.accent.alpha(0.15)).radius(0.0));
+            words.highlights.push(TextHighlight::new(range, colors.accent.alpha(0.15)).radius(0.0));
             continue;
         }
         let (low, high) = (low.max(piece.from), high.min(piece.from + piece.size));
         if low < high {
-            highlights.push(TextHighlight::new(from + low - piece.from..from + high - piece.from, colors.accent.alpha(0.3)).radius(0.0));
+            words.highlights.push(TextHighlight::new(from + low - piece.from..from + high - piece.from, colors.accent.alpha(0.3)).radius(0.0));
         }
     }
+    words
+}
 
-    let shows_cursor = cursor_line == index && field.is_focused;
-    if shows_cursor {
-        highlights.push(TextHighlight::caret(cursor, colors.accent));
+/// A line of a table: each cell is as wide as the widest one of its column. The narrow columns keep their width when they do not fit.
+fn row(field: &Field, index: usize, pieces: &[Piece], whole: &Style, places: &Places, colors: &Colors) -> El {
+    let (note, theme) = (&field.note, &field.theme);
+    let id = note.lines[index].id;
+    let columns = columns(field, index, places, colors);
+    let gap = theme.size * GAP;
+    if whole.is_rule {
+        let height = (theme.size * theme.height).round();
+        let across = rune::el().h(1.0).fill(colors.line).pin(Some(0.0), Some(height / 2.0), None, None).w(columns.iter().sum::<f32>() + gap * (columns.len() - 1) as f32).max_w_full();
+        return rune::col().w_full().child(rune::text("").key(id.to_string()).font(font(whole, theme)).w_full()).child(across);
     }
-    let font = TextStyle::new(size, whole.weight).family(theme.font).lh(height);
-    let mut line = rune::text(text).key(note.lines[index].id.to_string()).font(font).color(ink).wrap_anywhere().w_full().spans(spans).text_decorations(struck).text_highlights(highlights);
+    let cells = cells(field, pieces).zip(columns.iter()).map(|(cell, &width)| {
+        let drawn = words(field, cell, whole, index, places, colors).draw(format!("{id}:{}", cell[0].from), whole, theme, colors).w(width);
+        if width > theme.size * WIDE { drawn.min_w(theme.size * WIDE).shrink() } else { drawn }
+    });
+    rune::row().w_full().gap(gap).children(cells)
+}
+
+/// How many times the size of the text the space between two columns is, and a column that can fold.
+const GAP: f32 = 1.2;
+const WIDE: f32 = 8.0;
+
+fn cells<'a>(field: &Field, pieces: &'a [Piece<'a>]) -> impl Iterator<Item = &'a [Piece<'a>]> {
+    pieces.split(|piece| field.is_gap(piece)).filter(|cell| !cell.is_empty())
+}
+
+fn columns(field: &Field, index: usize, places: &Places, colors: &Colors) -> Rc<Vec<f32>> {
+    let look = |line: usize| (line < field.note.lines.len()).then(|| field.note.look(line, None)).map(|look| (field.style_of(&look, colors), look)).filter(|(whole, _)| whole.is_row);
+    let mut first = index;
+    while !places.columns.borrow().contains_key(&first) && first > 0 && look(first - 1).is_some() {
+        first -= 1;
+    }
+    if let Some(columns) = places.columns.borrow().get(&first) {
+        return columns.clone();
+    }
+    let mut columns = Vec::new();
+    for (line, (whole, look)) in (first..).map_while(|line| Some((line, look(line)?))) {
+        if whole.is_rule {
+            continue;
+        }
+        for (column, cell) in cells(field, &field.pieces(line, look, (usize::MAX, 0))).enumerate() {
+            let words = words(field, cell, &whole, line, places, colors);
+            let width = rune::text::measure(&words.text, &words.spans, font(&whole, &field.theme), None).0.ceil();
+            if column == columns.len() {
+                columns.push(width);
+            }
+            columns[column] = f32::max(columns[column], width);
+        }
+    }
+    let columns = Rc::new(columns);
+    places.columns.borrow_mut().insert(first, columns.clone());
+    columns
+}
+
+fn line<S: HasField>(field: &Field, index: usize, places: &Places, colors: &Colors) -> El {
+    let note = &field.note;
+    let look = note.look(index, field.near());
+    let whole = field.style_of(&look, colors);
+    let theme = field.theme;
+    let size = theme.size * whole.size;
+    let height = (size * theme.height).round();
+    let pieces = field.pieces(index, look, places.cursor);
+    if pieces.iter().any(|piece| field.is_gap(piece)) {
+        return row(field, index, &pieces, &whole, places, colors);
+    }
+    let is_blank = !pieces.is_empty() && pieces.iter().all(|piece| piece.hides);
+    let mut words = words(field, &pieces, &whole, index, places, colors);
+    let (signs, cursor) = (std::mem::take(&mut words.signs), words.cursor);
+
+    let shows_cursor = places.cursor.0 == index && field.is_focused;
+    if shows_cursor {
+        words.highlights.push(TextHighlight::caret(cursor, colors.accent));
+    }
+    let mut line = words.draw(note.lines[index].id.to_string(), &whole, &theme, colors).w_full();
     for (at, sign) in signs {
         let (width, drawn) = draw_sign(sign, theme.size, colors);
         line = line.inline(at, InlineBox::new(width, theme.size).align(InlineAlign::TextCenter), drawn);
@@ -489,7 +585,7 @@ pub fn view<S: HasField>(state: &S, cx: &mut Cx<S>) -> El {
     let theme = field.theme;
     let colors = if cx.system_dark() { theme.dark } else { theme.light };
     let note = &field.note;
-    let places = Places { cursor: note.place_of(note.head), from: note.place_of(note.selected().start), to: note.place_of(note.selected().end) };
+    let places = Places { cursor: note.place_of(note.head), from: note.place_of(note.selected().start), to: note.place_of(note.selected().end), columns: RefCell::default() };
     let rows = rune::col().key("lines").w_full().growth(GrowthSpec::default()).virtual_rows(
         note.lines.len(),
         theme.size * theme.height,

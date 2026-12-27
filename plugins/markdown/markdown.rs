@@ -24,6 +24,12 @@ pub fn style(name: &str, colors: &Colors, style: &mut Style) {
             style.fill = Some(colors.fill);
         }
         "link" => style.color = Some(colors.accent),
+        "table" => style.is_row = true,
+        "header" => style.weight = 650.0,
+        "bar" => {
+            style.color = Some(colors.quiet);
+            style.is_gap = true;
+        }
         "mark" | "number" => style.color = Some(colors.quiet),
         "bullet" => {
             style.color = Some(colors.quiet);

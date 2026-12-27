@@ -61,11 +61,14 @@ pub struct Style {
     /// Only for a whole line: a bar at its left, or a line across it while its text hides.
     pub has_bar: bool,
     pub is_rule: bool,
+    /// A line of a table, and what is between two cells of it.
+    pub is_row: bool,
+    pub is_gap: bool,
 }
 
 impl Default for Style {
     fn default() -> Self {
-        Self { size: 1.0, weight: 400.0, is_italic: false, is_mono: false, is_struck: false, color: None, fill: None, sign: None, has_bar: false, is_rule: false }
+        Self { size: 1.0, weight: 400.0, is_italic: false, is_mono: false, is_struck: false, color: None, fill: None, sign: None, has_bar: false, is_rule: false, is_row: false, is_gap: false }
     }
 }
 
