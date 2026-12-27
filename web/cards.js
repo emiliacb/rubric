@@ -51,7 +51,7 @@ export class Cards {
         if (!card) return this.#onNone();
         if (!card.title) return;
         this.#fill(element, card);
-        element.classList.add("arrived");
+        element.classList.add("rubric-arrived");
       });
     } else if (known?.title) this.#fill(element, known);
     return element;
