@@ -11,10 +11,17 @@ function drawLine({ text }) {
   return line;
 }
 
-function drawPart({ text, style }, names) {
+/** The checker of the browser would underline what is code or a mark, also while it hides. */
+function check(element, isWords) {
+  if (isWords) element.removeAttribute("spellcheck");
+  else element.spellcheck = false;
+}
+
+function drawPart({ text, style }, names, isWords) {
   if (!style) return document.createTextNode(text);
   const part = document.createElement("span");
   part.className = names(style);
+  check(part, isWords(style));
   part.append(text);
   return part;
 }
@@ -26,10 +33,10 @@ function drawPicture({ src, width, height }, words, onFail) {
   picture.draggable = false;
   picture.style.setProperty("--width", width || 16);
   picture.style.setProperty("--height", height || 9);
-  picture.classList.toggle("sized", Boolean(width && height));
+  picture.classList.toggle("rubric-sized", Boolean(width && height));
   picture.src = src;
-  if (!picture.complete) picture.classList.add("late");
-  picture.onload = () => picture.classList.remove("late");
+  if (!picture.complete) picture.classList.add("rubric-late");
+  picture.onload = () => picture.classList.remove("rubric-late");
   picture.onerror = onFail;
   return picture;
 }
@@ -44,7 +51,7 @@ function textAt(line, at) {
   let last = [line, 0];
   while (texts.nextNode()) {
     const { data, parentNode } = texts.currentNode;
-    const isHidden = parentNode !== line && parentNode.classList.contains("hidden");
+    const isHidden = parentNode !== line && parentNode.classList.contains("rubric-hidden");
     if (!isHidden || last[0] === line) last = [texts.currentNode, Math.max(0, Math.min(at, data.length))];
     if (at <= data.length && !isHidden) break;
     at -= data.length;
@@ -61,11 +68,11 @@ function pastHidden(line, at) {
     const from = size;
     size += part.textContent.length;
     // A bullet or a box is seen, although its letters hide.
-    if (size === from || part.classList?.contains("hidden") && getComputedStyle(part).display === "none") continue;
+    if (size === from || part.classList?.contains("rubric-hidden") && getComputedStyle(part).display === "none") continue;
     start ??= from;
     end = size;
   }
-  if (start === null || line.classList.contains("blank")) return at;
+  if (start === null || line.classList.contains("rubric-blank")) return at;
   if (at <= start) return 0;
   return at >= end ? size : at;
 }
@@ -209,7 +216,7 @@ export class Editor {
       this.#enter();
       this.#composing = true;
       this.#options.close();
-      root.classList.remove("empty");
+      root.classList.remove("rubric-empty");
       const { from, to } = this.#selected();
       const parts = new Set(this.#lines.slice(from, to + 1).map((line) => line.parentNode));
       this.#before = { from, to, parts: [...root.children], lines: new Map([...parts].map((part) => [part, new Map([...part.children].map((line) => [line, [...line.childNodes]]))])) };
@@ -301,9 +308,15 @@ export class Editor {
     this.note.select(...places.map((place) => this.note.byteOf(place)));
   }
 
-  /** What is selected inside of one line stays as it is, so that a bold word is selected without its marks. */
+  /** What is selected inside of one line stays as it is, so that a bold word is selected without its marks. One that starts or ends where the line does, and has all that is seen of it, is the whole line, as when a browser selects all. */
   #past({ line, at }, other) {
-    return { line, at: line === other.line && at !== other.at ? at : pastHidden(this.#lines[line], at) };
+    const element = this.#lines[line];
+    const past = pastHidden(element, at);
+    if (line !== other.line || at === other.at) return { line, at: past };
+    const size = element.textContent.length;
+    const ends = [past, pastHidden(element, other.at)];
+    const isWhole = ends.includes(0) && ends.includes(size) && [at, other.at].some((one) => one === 0 || one === size);
+    return { line, at: isWhole ? past : at };
   }
 
   /** The link that the mouse opens: one where the cursor is not, or any with the command key. With alt the cursor goes in it. */
@@ -322,7 +335,7 @@ export class Editor {
   /** Draws the styles of the lines that are seen, and hides their marks or shows them. */
   #dress() {
     const { note } = this;
-    this.#root.classList.toggle("empty", !this.#composing && note.lines.length === 1 && !note.lines[0].text);
+    this.#root.classList.toggle("rubric-empty", !this.#composing && note.lines.length === 1 && !note.lines[0].text);
     if (this.#marks) this.#near = [0, 0xffff_ffff];
     else if (document.activeElement !== this.#root) this.#near = null;
     else if (!this.#pressing) this.#near = [note.anchor, note.head];
@@ -356,14 +369,16 @@ export class Editor {
   /** Answers whether the cursor may have been lost, because its text was drawn again. */
   #dressLine(index, { style, parts }) {
     const line = this.#lines[index];
-    const names = (bits) => this.note.styles.filter((_, i) => bits & 1 << i).join(" ");
+    const names = (bits) => this.note.styles.filter((_, i) => bits & 1 << i).map((name) => `rubric-${name}`).join(" ");
+    const isWords = (bits) => !["fence", "code", "mark"].some((name) => bits & 1 << this.note.styles.indexOf(name));
     const pictures = this.#picturesIn(index, parts);
     const key = `${style} ${parts.map((part) => `${part.text.length} ${part.style}`)} ${pictures.map(({ text }) => text)}`;
     const old = this.#looks.get(line);
     const isNew = old ? old !== key : style || parts.some((part) => part.style);
     if (isNew) {
       line.className = names(style);
-      if (parts.length) line.replaceChildren(...parts.map((part) => drawPart(part, names)));
+      check(line, isWords(style));
+      if (parts.length) line.replaceChildren(...parts.map((part) => drawPart(part, names, isWords)));
       for (const { text, found, first, last } of pictures) {
         const words = first === last ? "" : parts.slice(first, last + 1).filter(({ hides }) => !hides).map((part) => part.text).join("");
         line.childNodes[last].append(drawPicture(found, words, () => {
@@ -375,9 +390,9 @@ export class Editor {
     this.#looks.set(line, key);
     for (const [i, { style: has, hides }] of parts.entries()) {
       const isPicture = pictures.some(({ first, last, isAway }) => isAway && first <= i && i <= last);
-      if (has) line.childNodes[i].classList.toggle("hidden", hides || isPicture);
+      if (has) line.childNodes[i].classList.toggle("rubric-hidden", hides || isPicture);
     }
-    line.classList.toggle("blank", parts.length > 0 && !pictures.length && parts.every(({ hides }) => hides));
+    line.classList.toggle("rubric-blank", parts.length > 0 && !pictures.length && parts.every(({ hides }) => hides));
     return isNew;
   }
 
