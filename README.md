@@ -40,6 +40,8 @@ const editor = await createEditor(element, { core: "/rubric.wasm", text, onChang
 editor.note.text; // the text now
 editor.marks = true; // the marks are always seen, as in a source; false hides them again
 editor.replace(from, to, "[[a note]]"); // two bytes, and the text that goes there
+editor.format("bold"); // gives it to what is selected, or takes it away
+editor.now; // ["bold", "bullet"], what all that is selected has
 editor.close();
 ```
 
@@ -48,6 +50,8 @@ A press on a link calls `onLink` with its address as it is written, or with the 
 `picture(address)` says what is loaded for `![words](address)`: `{ src, width, height }`, only `src`, or `null` for nothing: then it is what [a plugin](docs/plugins.md) says of the address, a card or another picture, or else a link. Without it no note loads anything. One that does not arrive is a link too. With its size nothing moves when it arrives; without it, it gets a place of 16 by 9. It is seen below its words while the cursor is in them, and is at most `--rubric-picture-height` high.
 
 `onPictures(files)` gets the pictures that are pasted or dropped, and answers the text that is written for them, as `![](photo.png)`, or a promise of it, or `null`. It is written where the cursor was, wherever that is by then. Rubric keeps and sends no picture.
+
+`editor.format(style)` is for the buttons of a bar, which are of the program. The styles are `bold`, `italic`, `strike`, `code`, `link`, `picture`, `heading-1` to `heading-6`, `text` for no heading, `bullet`, `number`, `task`, `quote`, `fence`, `table` and `rule`. Without a selection it is for the word or the line of the cursor, or for what is written next. A window has `field::format` and `field.now()`.
 
 `editor.addPlugin(manifest)` adds [a plugin](docs/plugins.md) at any time, or throws why it cannot.
 

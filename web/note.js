@@ -289,6 +289,23 @@ export class Note {
   replace(from, to, text) {
     return this.#act((core, id, out) => this.#with(text.toWellFormed(), (at, size) => core.rubric_replace(id, from, to, at, size, out, 5)));
   }
+  /** Gives a style to what is selected, or takes it away. */
+  format(style) {
+    return this.#act((core, id, out) => this.#with(style, (at, size) => core.rubric_format(id, at, size, out, 5)));
+  }
+  /** The names of the styles that all that is selected has. */
+  now() {
+    try {
+      let code;
+      const found = this.#fill(4, (at) => { code = this.#core.rubric_now(this.#id, at, 1); });
+      if (code !== DONE) throw new Error("the core lost the note");
+      const [bits] = new Uint32Array(found.buffer);
+      return this.styles.filter((_, i) => bits & 1 << i);
+    } catch (error) {
+      this.#openAgain(error);
+      return [];
+    }
+  }
   choose(manifest, text) {
     return this.#act((core, id, out) => this.#with(manifest, (from, length) => this.#with(text, (at, size) => core.rubric_choose(id, from, length, at, size, out, 5))));
   }

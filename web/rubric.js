@@ -288,6 +288,19 @@ export class Editor {
     this.#draw(this.note.replace(from, to, text));
   }
 
+  /** Gives a style to what is selected, or takes it away if all of it has it: "bold", "italic", "strike", "code", "link", "picture", "heading-1" to "-6", "text" for no heading, "bullet", "number", "task", "quote", "fence", "table" or "rule". Without a selection it is for the word or the line where the cursor is, or for what is written next. It can be undone at once. */
+  format(style) {
+    this.settle();
+    this.#take();
+    this.#draw(this.note.format(style));
+  }
+
+  /** The names of the styles that all that is selected has, as `format` has them. */
+  get now() {
+    if (!this.#composing) this.#take();
+    return this.note.now();
+  }
+
   /** Selects what is between two bytes. The note keeps it until it gets the keys. */
   select(from, to) {
     this.settle();
@@ -866,8 +879,11 @@ export class Editor {
       note.select(byteAt(start), byteAt(before.length - end));
       note.insert(after.slice(start, after.length - end).join(""));
     }
-    const at = note.byteOf({ line, at: cursor });
-    note.select(at, at);
+    // A style that waited for it added its marks, and then the cursor is already between them.
+    if (note.lines[line].text === after.join("")) {
+      const at = note.byteOf({ line, at: cursor });
+      note.select(at, at);
+    }
     this.#drawAround({ first: line, removed: 1, added: 1 });
   }
 

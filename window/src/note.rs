@@ -18,6 +18,8 @@ unsafe extern "C" {
     fn rubric_link(note: u64, at: u32, out: *mut u32, places: usize) -> u32;
     fn rubric_wait(note: u64) -> u32;
     fn rubric_settle(note: u64, number: u32, text: *const u8, size: usize, out: *mut u32, places: usize) -> u32;
+    fn rubric_format(note: u64, style: *const u8, size: usize, out: *mut u32, places: usize) -> u32;
+    fn rubric_now(note: u64, out: *mut u32, places: usize) -> u32;
     fn rubric_styles(out: *mut u8, room: usize) -> u32;
     fn rubric_check(manifest: *const u8, size: usize, out: *mut u8, room: usize) -> u32;
     fn rubric_question(note: u64, manifest: *const u8, size: usize, out: *mut u8, room: usize) -> u32;
@@ -192,6 +194,18 @@ impl Note {
 
     pub fn insert(&mut self, text: &str) {
         self.act(|core, out| unsafe { rubric_insert(core, text.as_ptr(), text.len(), out, 5) });
+    }
+
+    /// Gives a style to what is selected, or takes it away.
+    pub fn format(&mut self, style: &str) {
+        self.act(|core, out| unsafe { rubric_format(core, style.as_ptr(), style.len(), out, 5) });
+    }
+
+    /// The styles that all that is selected has, with a bit for each of the names of `styles`.
+    pub fn now(&self) -> u32 {
+        let mut out = 0;
+        unsafe { rubric_now(self.core, &mut out, 1) };
+        out
     }
 
     /// Does what the Enter key does.

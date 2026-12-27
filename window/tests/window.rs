@@ -777,6 +777,18 @@ fn what_the_app_writes_in_a_field_can_be_undone() {
 }
 
 #[test]
+fn a_style_is_given_to_what_is_selected_and_says_that_it_is_on() {
+    let mut person = person_with_message();
+    person.write("one two");
+    person.key("alt+shift+left");
+    person.window.update(|ui, tx| { field::format(ui, "bold", tx); });
+    let field = &person.window.state_mut().field;
+    assert_eq!((field.note.text(), field.now().collect::<Vec<_>>()), ("one **two**".into(), vec!["bold"]));
+    person.key("cmd+z");
+    assert_eq!(person.window.state_mut().field.note.text(), "one two");
+}
+
+#[test]
 fn a_press_on_a_link_puts_the_cursor_where_links_are_not_opened() {
     let mut person = person_with_message();
     person.window.state_mut().field.opens_links = false;

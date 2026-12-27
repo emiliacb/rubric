@@ -10,6 +10,8 @@ pub struct Note {
     /// Where the selection started. It is the same as `head` if nothing is selected.
     pub anchor: u64
     pub head: u64
+    /// The styles that the next words get, in the bits of the plugin. The selection and any other edit forget them.
+    pub pending: u32
     priv past: Vec<Edit>
     priv future: Vec<Edit>
     /// What the last edit was, if the next one of its kind is undone with it.
@@ -81,7 +83,7 @@ priv fn with_breaks_of(n: Note, at: u64, added: std.bytes.Bytes) -> std.bytes.By
 
 pub fn Note.new(move text: std.bytes.Bytes, finder: Finder) -> Note {
     let added = text.len()
-    let n = Note { text: move text, anchor: 0, head: 0, past: [], future: [], kind: .Other, lines: [Line { size: 0, state: 0 }], waiting: [], asked: 0, changed: Place { line: 0, start: 0 } }
+    let n = Note { text: move text, anchor: 0, head: 0, pending: 0, past: [], future: [], kind: .Other, lines: [Line { size: 0, state: 0 }], waiting: [], asked: 0, changed: Place { line: 0, start: 0 } }
     n.follow(Change { at: 0, removed: 0, added }, finder)
     n
 }
@@ -97,7 +99,10 @@ pub fn Note.has(n: Note, at: u64) -> bool {
 
 pub fn Note.select(mut n: Note, anchor: u64, head: u64) -> bool {
     if !n.has(anchor) || !n.has(head) { return false }
-    if anchor != n.anchor || head != n.head { n.kind = .Other }
+    if anchor != n.anchor || head != n.head {
+        n.kind = .Other
+        n.pending = 0
+    }
     n.anchor = anchor
     n.head = head
     true
@@ -136,6 +141,7 @@ pub fn Note.replace(mut n: Note, from: u64, to: u64, added: std.bytes.Bytes, kin
         n.past.push(Edit { at: from, removed: move removed, added: copy_of(written.view_of()), anchor: n.anchor, head: n.head })
     }
     n.future.clear()
+    n.pending = 0
     put(mut n.text, from, change.removed, written.view_of())
     move_waiting(mut n, change)
     n.anchor = from + change.added
@@ -220,6 +226,7 @@ pub fn Note.undo(mut n: Note) -> Change {
     n.anchor = edit.anchor
     n.head = edit.head
     n.kind = .Other
+    n.pending = 0
     n.future.push(move edit)
     change
 }
@@ -232,6 +239,7 @@ pub fn Note.redo(mut n: Note) -> Change {
     n.anchor = edit.at + change.added
     n.head = n.anchor
     n.kind = .Other
+    n.pending = 0
     n.past.push(move edit)
     change
 }

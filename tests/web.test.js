@@ -1067,6 +1067,35 @@ test("the program reads what is being composed, selects, and adds a line", async
   expect(browser.errors).toEqual([]);
 });
 
+test("a style is given to what is selected, says that it is on, and is undone at once", async () => {
+  await start("one two\n");
+  await browser.value('editor.select(4, 7)');
+  await browser.value('editor.format("bold"); editor.format("italic")');
+  expect(await both()).toEqual(["one ***two***\n", "one ***two***\n"]);
+  expect(await browser.value("[editor.now, getSelection().toString()]")).toEqual([["bold", "italic"], "two"]);
+  await browser.value('editor.format("bullet")');
+  await browser.key("cmd+z");
+  await browser.key("cmd+z");
+  expect(await note()).toEqual({ text: "one **two**\n", at: [6, 9] });
+  await browser.value('editor.format("table"); editor.format("nothing")');
+  expect(await browser.value("editor.now")).toEqual(["table"]);
+  expect(browser.errors).toEqual([]);
+});
+
+test("a style without a selection is for what is written next, also if it is composed", async () => {
+  for (const write of [() => browser.type("ab"), () => browser.compose(["に", "日本"])]) {
+    await start("a ");
+    await browser.value('editor.select(2, 2)');
+    await browser.value('editor.format("strike")');
+    expect(await browser.value("editor.now")).toEqual(["strike"]);
+    await write();
+    await browser.value('editor.format("strike")');
+    await browser.type("c");
+    expect((await both())[0]).toMatch(/^a ~~(ab|日本)~~c$/);
+  }
+  expect(browser.errors).toEqual([]);
+});
+
 test("the program can take a key before the note", async () => {
   await start("one");
   await browser.value('document.addEventListener("keydown", (event) => event.preventDefault(), { capture: true, once: true })');

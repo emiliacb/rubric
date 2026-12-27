@@ -1,0 +1,550 @@
+/// What a button does to what is selected, and what is on there. Each one is one edit, so it is undone at once, and the words that were selected stay selected.
+namespace markdown
+
+priv const INLINE: u32 = BOLD | ITALIC | STRIKE | CODE
+priv const HEADINGS: u32 = 63
+priv const ITEMS: u32 = BULLET | NUMBER | TASK
+/// Of a longer selection only the first lines say what is on, because it is asked each time that the cursor moves.
+priv const ASKED: u64 = 200
+
+/// A style between its two marks: `from`, `inside`, `outside` and `to` are bytes of the line.
+@derive(Copy) priv struct Pair { from: u64, inside: u64, outside: u64, to: u64, style: u32 }
+
+/// Where the words that were selected are now.
+@derive(Copy) priv struct Selected { from: u64, to: u64 }
+
+priv const NOTHING: rubric.Change = rubric.Change { at: 0, removed: 0, added: 0 }
+
+/// `what` is the name of a style, or "text" for no heading. It is `.None` if it cannot be there.
+pub fn format(mut n: rubric.Note, what: str) -> Option<rubric.Change> {
+    let style = style_of(what)
+    if style & INLINE != 0 { return emphasize(mut n, style) }
+    if what == "text" || style & (HEADINGS | ITEMS | QUOTE) != 0 { return change_lines(mut n, style) }
+    if style == FENCE { return fence(mut n) }
+    if style == LINK || style == PICTURE { return link(mut n, style) }
+    if style == TABLE || style == RULE { return add_block(mut n, style) }
+    .None
+}
+
+/// Writes in the place of what is selected, with the styles that wait for it.
+pub fn insert(mut n: rubric.Note, added: std.bytes.Bytes) -> Option<rubric.Change> {
+    let styles = n.pending
+    let text = added.view_of()
+    let words = after_blanks(text, 0)
+    if styles == 0 || words > 0 || text.is_empty() || has_break(text) {
+        let change = n.insert(added)
+        if words == text.len() { n.pending = styles }
+        return change
+    }
+    let out = std.bytes.Bytes.new()
+    for style in [STRIKE, BOLD, ITALIC, CODE] { if styles & style != 0 { out.push_str(mark_of(style)) } }
+    out.push_bytes(text)
+    let at = n.start() + out.len()
+    for style in [CODE, ITALIC, BOLD, STRIKE] { if styles & style != 0 { out.push_str(mark_of(style)) } }
+    let change = n.replace(n.start(), n.end(), out, .Other)
+    let _ = n.select(at, at)
+    change
+}
+
+/// The styles that all that is selected has, and the ones that wait.
+pub fn styles_at(n: rubric.Note) -> u32 {
+    let rows = touched(n)
+    let lines: u32 = HEADINGS | ITEMS | QUOTE
+    let inline: u32 = INLINE
+    let out: u32 = 0
+    let has_words = false
+    for i in 0..rows.len() {
+        if i == ASKED { break }
+        let row = rows[i]
+        let text = text_of(n, row)
+        let b = block(text, row.state)
+        if i == 0 { out |= whole_style(n, row) & (FENCE | TABLE) }
+        if after_blanks(text, 0) < text.len() || rows.len() == 1 { lines &= line_styles(text, b) }
+        if b.style & FENCE != 0 { continue }
+        let pairs = pairs_of(text, row.state)
+        let (from, to) = part_of(n, row, text, b)
+        for link in find(text, row.state, "").links {
+            if link.from <= to && from <= link.to && i == 0 { out |= if text.byte(link.from) == '!' { PICTURE } else { LINK } }
+        }
+        if n.anchor == n.head {
+            let here: u32 = 0
+            for p in pairs { if p.inside <= from && from <= p.outside { here |= p.style } }
+            return out | (lines & 0x7fff_ffff) | (here & INLINE) | n.pending
+        }
+        if from < to {
+            has_words = true
+            inline &= common(text, flags_of(text, pairs), marks_of(text, pairs, INLINE), from, to)
+        }
+    }
+    out | lines | (if has_words { inline } else { 0 })
+}
+
+// ─── Lines ───────────────────────────────────────────────────────────────────
+
+priv fn style_of(what: str) -> u32 {
+    let bit: u32 = 1
+    for name in STYLES.split(" ") {
+        if name == what { return bit }
+        bit *= 2
+    }
+    0
+}
+
+/// The lines of the selection. One that only has its end at the start is not of it.
+priv fn touched(n: rubric.Note) -> Vec<rubric.Row> {
+    let rows = n.rows(n.start(), n.end())
+    if rows.len() > 1 && rows[rows.len() - 1].from == n.end() { let _ = rows.try_pop() }
+    rows
+}
+
+priv fn text_of(n: rubric.Note, row: rubric.Row) -> str { n.text.to_str_range(row.from, row.to) ?? "" }
+
+/// The style of a line, which for the first one of a table is told by the next one.
+priv fn whole_style(n: rubric.Note, row: rubric.Row) -> u32 {
+    let below = if row.to < n.text.len() { text_of(n, n.rows(row.to + 1, row.to + 1)[0]) } else { "" }
+    find(text_of(n, row), row.state, below).style
+}
+
+/// Whether the selection goes from one cell to another.
+priv fn has_bar(n: rubric.Note, row: rubric.Row) -> bool {
+    for i in row.from..row.to { if i >= n.start() && i < n.end() && n.text.byte(i) == '|' { return true } }
+    false
+}
+
+/// The heading, the item and the quote of a line.
+priv fn line_styles(line: [u8], b: Block) -> u32 {
+    let out = b.style & (HEADINGS | QUOTE)
+    if b.item == b.inside { return out }
+    if std.text.is_ascii_digit(line[b.item]) { return out | NUMBER }
+    for range in b.ranges { if range.style & TASK != 0 && range.from >= b.item { return out | TASK } }
+    out | BULLET
+}
+
+priv fn change_lines(mut n: rubric.Note, style: u32) -> Option<rubric.Change> {
+    let rows = touched(n)
+    let is_on = style != 0
+    for row in rows {
+        let text = text_of(n, row)
+        let b = block(text, row.state)
+        if whole_style(n, row) & (FENCE | TABLE) != 0 { return .None }
+        if is_empty(text) && rows.len() > 1 { continue }
+        if line_styles(text, b) & style == 0 { is_on = false }
+    }
+    let out = std.bytes.Bytes.new()
+    let (start, end) = (n.start(), n.end())
+    let now = Selected { from: 0, to: 0 }
+    let count: u64 = 0
+    for i in 0..rows.len() {
+        let row = rows[i]
+        let text = text_of(n, row)
+        let line: [u8] = text
+        let b = block(text, row.state)
+        let old: u64 = 0
+        if style == QUOTE {
+            let mark = after_blanks(line, 0)
+            if !is_on { out.push_str("> ") } else if mark < line.len() && line[mark] == '>' {
+                old = mark + (if mark + 1 < line.len() && is_blank(line[mark + 1]) { 2 } else { 1 })
+            }
+        } else if !is_empty(text) || rows.len() == 1 {
+            old = if b.style & HEADINGS != 0 { b.from } else { b.inside }
+            if style & ITEMS != 0 {
+                out.push_bytes(line[..b.item])
+                count += 1
+                if !is_on { out.push_str(if style == NUMBER { "$count. " } else if style == TASK { "- [ ] " } else { "- " }) }
+            } else {
+                out.push_bytes(line[..if style == 0 { b.inside } else { b.quote }])
+                if style != 0 && !is_on {
+                    let bit = style
+                    while bit > 0 {
+                        out.push_byte('#')
+                        bit /= 2
+                    }
+                    out.push_byte(' ')
+                }
+            }
+        }
+        let words = out.len()
+        out.push_bytes(line[old..])
+        if start >= row.from { now.from = moved(start, row, old, words) }
+        if end >= row.from { now.to = moved(end, row, old, words) }
+        if end > row.to { now.to = out.len() }
+        if i + 1 < rows.len() { out.push_byte(n.text.byte(row.to)) }
+    }
+    write(mut n, rows[0].from, rows[rows.len() - 1].to, out, now)
+}
+
+/// Where a byte is after the words of its line, which started at `old`, start at `words`.
+priv fn moved(at: u64, row: rubric.Row, old: u64, words: u64) -> u64 {
+    let size = row.to - row.from
+    let place = if at - row.from > size { size } else { at - row.from }
+    if place > old { words + place - old } else { words }
+}
+
+priv fn is_empty(line: [u8]) -> bool { after_blanks(line, 0) == line.len() }
+
+priv fn has_break(text: [u8]) -> bool {
+    for c in text { if c == '\n' || c == '\r' || c == 0xff { return true } }
+    false
+}
+
+/// Writes only what is another one between `from` and `to`, and selects what was selected. The places of `now` are in `out`.
+priv fn write(mut n: rubric.Note, from: u64, to: u64, out: std.bytes.Bytes, now: Selected) -> Option<rubric.Change> {
+    let is_back = n.head < n.anchor
+    let size = to - from
+    let start: u64 = 0
+    while start < size && start < out.len() && n.text.byte(from + start) == out.byte(start) { start += 1 }
+    while start > 0 && (!n.has(from + start) || start < out.len() && (out.byte(start) & 0xc0) == 0x80) { start -= 1 }
+    let same: u64 = 0
+    while same < size - start && same < out.len() - start && n.text.byte(to - same - 1) == out.byte(out.len() - same - 1) { same += 1 }
+    while same > 0 && !n.has(to - same) { same -= 1 }
+    let added = std.bytes.Bytes.new()
+    added.push_bytes(out.view_range(start, out.len() - same))
+    let change = n.replace(from + start, to - same, added, .Other) ?? return .None
+    let (low, high) = (from + now.from, from + now.to)
+    let _ = if is_back { n.select(high, low) } else { n.select(low, high) }
+    .Some(change)
+}
+
+// ─── What is inside a line ───────────────────────────────────────────────────
+
+priv fn mark_of(style: u32) -> str {
+    if style == BOLD { "**" } else if style == ITALIC { "*" } else if style == STRIKE { "~~" } else { "`" }
+}
+
+/// They come as `push_pair` gives them: a style, and its two marks.
+priv fn pairs_of(text: str, state: u32) -> Vec<Pair> {
+    let out: Vec<Pair> = []
+    let ranges = find(text, state, "").ranges
+    for i in 0..ranges.len() {
+        let r = ranges[i]
+        if r.style & (INLINE | LINK) == 0 || i + 2 >= ranges.len() { continue }
+        out.push(Pair { from: ranges[i + 1].from, inside: r.from, outside: r.to, to: ranges[i + 2].to, style: r.style })
+    }
+    out
+}
+
+/// The styles of each byte.
+priv fn flags_of(line: [u8], pairs: Vec<Pair>) -> Vec<u32> {
+    let out: Vec<u32> = Vec.filled(line.len(), 0)
+    for p in pairs { for i in p.from..p.to { out[i] |= p.style & INLINE } }
+    out
+}
+
+/// Which bytes are the marks of some styles.
+priv fn marks_of(line: [u8], pairs: Vec<Pair>, styles: u32) -> Vec<bool> {
+    let out: Vec<bool> = Vec.filled(line.len(), false)
+    for p in pairs {
+        if p.style & styles == 0 { continue }
+        for i in p.from..p.inside { out[i] = true }
+        for i in p.outside..p.to { out[i] = true }
+    }
+    out
+}
+
+/// The styles that all the words from `from` to `to` have.
+priv fn common(line: [u8], flags: Vec<u32>, marks: Vec<bool>, from: u64, to: u64) -> u32 {
+    let out: u32 = INLINE
+    let has_words = false
+    for i in from..to {
+        if marks[i] || is_blank(line[i]) { continue }
+        has_words = true
+        out &= flags[i]
+    }
+    if has_words { out } else { 0 }
+}
+
+/// What is selected of the words of a line, without the blanks at its ends.
+priv fn part_of(n: rubric.Note, row: rubric.Row, line: [u8], b: Block) -> (u64, u64) {
+    let from = if n.start() > row.from { n.start() - row.from } else { 0 }
+    let to = if n.end() < row.to { n.end() - row.from } else { row.to - row.from }
+    if n.anchor == n.head { return (from, to) }
+    if from < b.from { from = b.from }
+    if to > b.to { to = b.to }
+    while from < to && is_blank(line[from]) { from += 1 }
+    while to > from && is_blank(line[to - 1]) { to -= 1 }
+    (from, to)
+}
+
+priv fn is_letter(c: u8) -> bool { c >= 0x80 || std.text.is_ascii_alnum(c) }
+
+/// Without a selection it is for the word where the cursor is, for what has the style there, or for what is written next.
+priv fn emphasize(mut n: rubric.Note, style: u32) -> Option<rubric.Change> {
+    let rows = touched(n)
+    for row in rows {
+        let own = whole_style(n, row)
+        if own & (FENCE | RULE) != 0 || own & TABLE != 0 && has_bar(n, row) { return .None }
+    }
+    if n.anchor != n.head { return emphasize_rows(mut n, rows, style, 0, 0) }
+    let row = rows[0]
+    let text = text_of(n, row)
+    let line: [u8] = text
+    let at = n.head - row.from
+    let whole = Selected { from: at, to: at }
+    for p in pairs_of(text, row.state) {
+        if p.style != style || at < p.inside || at > p.outside { continue }
+        if at == p.outside {
+            let _ = n.select(row.from + p.to, row.from + p.to)
+            return .Some(NOTHING)
+        }
+        whole = Selected { from: p.inside, to: p.outside }
+    }
+    let (from, to) = (at, at)
+    while from > 0 && is_letter(line[from - 1]) { from -= 1 }
+    while to < line.len() && is_letter(line[to]) { to += 1 }
+    if from < at && at < to { return emphasize_rows(mut n, rows, style, from, to) }
+    if whole.from < whole.to { return emphasize_rows(mut n, rows, style, whole.from, whole.to) }
+    n.pending ^= style
+    .Some(NOTHING)
+}
+
+/// From `low` to `high` is the word that takes the place of the selection, if there is none.
+priv fn emphasize_rows(mut n: rubric.Note, rows: Vec<rubric.Row>, style: u32, low: u64, high: u64) -> Option<rubric.Change> {
+    let is_on = true
+    let has_words = false
+    for row in rows {
+        let text = text_of(n, row)
+        let (from, to) = if low < high { (low, high) } else { part_of(n, row, text, block(text, row.state)) }
+        if from == to { continue }
+        let pairs = pairs_of(text, row.state)
+        has_words = true
+        if common(text, flags_of(text, pairs), marks_of(text, pairs, INLINE), from, to) & style == 0 { is_on = false }
+    }
+    if !has_words { return .None }
+    let out = std.bytes.Bytes.new()
+    let now = Selected { from: 0, to: 0 }
+    let has_start = false
+    for i in 0..rows.len() {
+        let row = rows[i]
+        let text = text_of(n, row)
+        let (from, to) = if low < high { (low, high) } else { part_of(n, row, text, block(text, row.state)) }
+        if from == to { out.push_str(text) } else {
+            let cursor = if low < high { n.head - row.from } else { to }
+            let places = rewrite(text, row.state, from, to, cursor, style, is_on, mut out)
+            if low < high { now = Selected { from: places.to, to: places.to } } else {
+                if !has_start { now.from = places.from }
+                now.to = places.to
+            }
+            has_start = true
+        }
+        if i + 1 < rows.len() { out.push_byte(n.text.byte(row.to)) }
+    }
+    write(mut n, rows[0].from, rows[rows.len() - 1].to, out, now)
+}
+
+/// Writes a line with a style more, or less, from `from` to `to`. The marks around are written again, so that each pair is inside or outside of the others.
+/// Answers where `from` and `cursor` are now.
+priv fn rewrite(text: str, state: u32, from: u64, to: u64, cursor: u64, style: u32, is_on: bool, mut out: std.bytes.Bytes) -> Selected {
+    let line: [u8] = text
+    let pairs = pairs_of(text, state)
+    let flags = flags_of(line, pairs)
+    let (first, last) = (from, to)
+    for p in pairs {
+        let is_whole = p.style == CODE && style != CODE || p.style == LINK && (first < p.inside || last > p.outside || is_on && flags[p.from] & style != 0)
+        if is_whole && p.from < last && first < p.to {
+            if p.from < first { first = p.from }
+            if p.to > last { last = p.to }
+        }
+    }
+    let (low, high) = (first, last)
+    let written: u32 = if style == CODE { INLINE } else { INLINE ^ CODE }
+    let is_same = false
+    while !is_same {
+        is_same = true
+        for p in pairs {
+            if p.style & written == 0 || p.from > high || p.to < low || p.from >= low && p.to <= high { continue }
+            if p.from < low { low = p.from }
+            if p.to > high { high = p.to }
+            is_same = false
+        }
+    }
+    let marks = marks_of(line, pairs, written)
+    let kept = common(line, flags, marks, first, last)
+    for i in first..last {
+        flags[i] = if is_on { flags[i] & (INLINE ^ style) } else if style == CODE { kept | CODE } else { flags[i] | style }
+    }
+    let words: Vec<u64> = []
+    for i in low..high { if !marks[i] { words.push(i) } }
+    spread(line, words, mut flags, written)
+    let ticks = if has_tick(line, first, last) { "``" } else { "`" }
+    let now = Selected { from: 0, to: 0 }
+    let has_start = false
+    let open: Vec<u32> = []
+    out.push_bytes(line[..low])
+    for k in 0..words.len() {
+        let i = words[k]
+        let want = flags[i] & written
+        close_to(mut open, want, ticks, mut out)
+        while !is_blank(line[i]) && missing(open, want) != 0 {
+            let next = longest(words, flags, k, missing(open, want))
+            out.push_str(if next == CODE { ticks } else { mark_of(next) })
+            open.push(next)
+        }
+        if !has_start && i >= from {
+            now = Selected { from: out.len(), to: out.len() }
+            has_start = true
+        }
+        out.push_byte(line[i])
+        if i < cursor { now.to = out.len() }
+    }
+    close_to(mut open, 0, ticks, mut out)
+    out.push_bytes(line[high..])
+    now
+}
+
+/// A blank only has the styles of the words at both its sides, because no mark opens before one or closes after one.
+priv fn spread(line: [u8], words: Vec<u64>, mut flags: Vec<u32>, written: u32) {
+    let k: u64 = 0
+    while k < words.len() {
+        let end = k
+        while end < words.len() && is_blank(line[words[end]]) { end += 1 }
+        if end == k {
+            k += 1
+            continue
+        }
+        let before: u32 = if k == 0 { 0 } else { flags[words[k - 1]] }
+        let after: u32 = if end == words.len() { 0 } else { flags[words[end]] }
+        for i in k..end { flags[words[i]] = before & after & written }
+        k = end
+    }
+}
+
+priv fn has_tick(line: [u8], from: u64, to: u64) -> bool {
+    for i in from + 1..to { if line[i] == '`' && i + 1 < to { return true } }
+    false
+}
+
+/// Closes the ones that are not wanted, and the ones that are inside them.
+priv fn close_to(mut open: Vec<u32>, want: u32, ticks: str, mut out: std.bytes.Bytes) {
+    let keep: u64 = 0
+    while keep < open.len() && open[keep] & want != 0 { keep += 1 }
+    while open.len() > keep {
+        let style = open.try_pop() ?? 0
+        out.push_str(if style == CODE { ticks } else { mark_of(style) })
+    }
+}
+
+priv fn missing(open: Vec<u32>, want: u32) -> u32 {
+    let out = want
+    for style in open { out &= INLINE ^ style }
+    out
+}
+
+/// The style that goes on for more words, which opens first. What is in a code has no marks, so it is the last one.
+priv fn longest(words: Vec<u64>, flags: Vec<u32>, k: u64, styles: u32) -> u32 {
+    let left = styles
+    if left != CODE { left &= INLINE ^ CODE }
+    for i in k..words.len() {
+        let next = left & flags[words[i]]
+        if next == 0 { break }
+        left = next
+    }
+    left & (~left + 1)
+}
+
+// ─── Links and blocks ────────────────────────────────────────────────────────
+
+priv fn is_site(line: [u8], from: u64, to: u64) -> bool {
+    for i in from..to { if line[i] <= ' ' { return false } }
+    starts(line, from, to, "https://") || starts(line, from, to, "http://")
+}
+
+/// Makes a link or a picture of what is selected, changes one into the other, or leaves only its words.
+priv fn link(mut n: rubric.Note, style: u32) -> Option<rubric.Change> {
+    let rows = touched(n)
+    let row = rows[0]
+    let text = text_of(n, row)
+    let line: [u8] = text
+    let b = block(text, row.state)
+    if rows.len() > 1 || b.style & (FENCE | RULE) != 0 { return .None }
+    let (from, to) = part_of(n, row, text, b)
+    let out = std.bytes.Bytes.new()
+    for found in find(text, row.state, "").links {
+        if found.to < from || found.from > to { continue }
+        let is_picture = line[found.from] == '!'
+        let bracket = if is_picture { found.from + 1 } else { found.from }
+        if style == PICTURE {
+            if is_picture { out.push_bytes(line[bracket..found.to]) } else if line[bracket] == '<' { out.push_str("![](${text[found.target_from..found.target_to]})") } else { out.push_str("!${text[bracket..found.to]}") }
+        } else if is_picture { out.push_bytes(line[bracket..found.to]) } else {
+            let inside = pairs_of(text, row.state)
+            for p in inside { if p.style == LINK && p.from == bracket { out.push_bytes(line[p.inside..p.outside]) } }
+        }
+        let now = Selected { from: 0, to: out.len() }
+        if n.anchor == n.head { now.from = now.to }
+        return write(mut n, row.from + found.from, row.from + found.to, out, now)
+    }
+    if from == to {
+        while from > 0 && !is_blank(line[from - 1]) { from -= 1 }
+        while to < line.len() && !is_blank(line[to]) { to += 1 }
+        if !is_site(line, from, to) {
+            from = n.head - row.from
+            to = from
+        }
+    }
+    let words = text[from..to]
+    let start = if style == PICTURE { "![" } else { "[" }
+    let has_address = is_site(line, from, to)
+    out.push_str(if has_address { "$start]($words)" } else { "$start$words]()" })
+    let at = if has_address && style == PICTURE { out.len() } else if has_address || from == to && style == LINK { start.len() } else { out.len() - 1 }
+    write(mut n, row.from + from, row.from + to, out, Selected { from: at, to: at })
+}
+
+/// Puts the lines in a block of code, or takes away the marks of the one where they are.
+priv fn fence(mut n: rubric.Note) -> Option<rubric.Change> {
+    let rows = touched(n)
+    let last = rows[rows.len() - 1]
+    let out = std.bytes.Bytes.new()
+    if block(text_of(n, rows[0]), rows[0].state).style & FENCE != 0 { return unfence(mut n) }
+    let size: u64 = 3
+    for row in rows {
+        let line = text_of(n, row)
+        let at = after_blanks(line, 0)
+        if at < line.len() && line.byte(at) == '`' && run(line, at) >= size { size = run(line, at) + 1 }
+    }
+    let marks = "`".repeat(size)
+    out.push_str("$marks\n")
+    let shift = out.len()
+    out.push_bytes(n.text.view_range(rows[0].from, last.to))
+    out.push_str("\n$marks")
+    if last.to == n.text.len() { out.push_byte('\n') }
+    let end = if n.end() > last.to { last.to } else { n.end() }
+    let now = Selected { from: n.start() - rows[0].from + shift, to: end - rows[0].from + shift }
+    write(mut n, rows[0].from, last.to, out, now)
+}
+
+priv fn unfence(mut n: rubric.Note) -> Option<rubric.Change> {
+    let all = n.rows(0, n.text.len())
+    let top: u64 = 0
+    while top + 1 < all.len() && all[top].to < n.start() { top += 1 }
+    while top > 0 && is_in_fence(text_of(n, all[top]), all[top].state) { top -= 1 }
+    let bottom = top + 1
+    while bottom < all.len() && block(text_of(n, all[bottom]), all[bottom].state).next & OPEN != 0 { bottom += 1 }
+    let is_closed = bottom < all.len()
+    let end = if is_closed { all[bottom].to } else { n.text.len() }
+    let from = if top + 1 < all.len() { all[top + 1].from } else { end }
+    let to = if is_closed && bottom > top + 1 { all[bottom - 1].to } else if is_closed { from } else { end }
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(n.text.view_range(from, to))
+    let now = Selected { from: std.num.clamp(n.start(), from, to) - from, to: std.num.clamp(n.end(), from, to) - from }
+    write(mut n, all[top].from, end, out, now)
+}
+
+/// A table or a rule goes in a place of its own, below the line of the cursor if it has words.
+priv fn add_block(mut n: rubric.Note, style: u32) -> Option<rubric.Change> {
+    let row = n.rows(n.head, n.head)[0]
+    let text = text_of(n, row)
+    if whole_style(n, row) & (FENCE | TABLE) != 0 { return .None }
+    let is_new = is_empty(text)
+    let out = std.bytes.Bytes.new()
+    if !is_new {
+        out.push_str(text)
+        out.push_str("\n\n")
+    } else if row.from > 0 {
+        let above = n.rows(row.from - 1, row.from - 1)[0]
+        if !is_empty(text_of(n, above)) { out.push_byte('\n') }
+    }
+    let at = out.len() + 2
+    out.push_str(if style == TABLE { "|   |   |\n| --- | --- |\n|   |   |" } else { "---" })
+    if row.to == n.text.len() || !is_empty(text_of(n, n.rows(row.to + 1, row.to + 1)[0])) { out.push_byte('\n') }
+    if style == RULE { at = if out.byte(out.len() - 1) == '\n' { out.len() } else { out.len() + 1 } }
+    write(mut n, row.from, row.to, out, Selected { from: at, to: at })
+}

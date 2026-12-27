@@ -58,12 +58,29 @@ priv fn unit_of(unit: u32) -> rubric.Unit {
 @export("rubric_insert")
 pub fn insert(note: u64, text: [u8], mut out: [u32]) -> u32 {
     let .Some(added) = rubric.clean(text) else { return REFUSED }
-    act(note, mut out) { mut n => n.insert(added) }
+    act(note, mut out) { mut n => markdown.insert(mut n, added) }
 }
 
 /// Does what the Enter key does.
 @export("rubric_enter")
 pub fn enter(note: u64, mut out: [u32]) -> u32 { act(note, mut out) { mut n => n.enter(markdown.finder()) } }
+
+/// Gives a style to what is selected, or takes it away if all of it has it. `what` is one of `rubric_styles`, or "text" for no heading.
+@export("rubric_format")
+pub fn format(note: u64, what: [u8], mut out: [u32]) -> u32 {
+    let name = std.text.from_utf8_slice(what) catch { std.Malformed => return REFUSED }
+    act(note, mut out) { mut n => markdown.format(mut n, name) }
+}
+
+/// Fills the first number of `out` with the styles of what is selected.
+@export("rubric_now")
+pub fn now(note: u64, mut out: [u32]) -> u32 {
+    if out.is_empty() { return REFUSED }
+    let .Some(n) = std.hot.try_box_take<rubric.Note>(note) else { return 0 }
+    out[0] = markdown.styles_at(n)
+    let _ = std.hot.try_box_put<rubric.Note>(note, move n)
+    DONE
+}
 
 /// Writes the text where the one from `from` to `to` was. It is undone alone, and the selection comes back as it was.
 @export("rubric_replace")
