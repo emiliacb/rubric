@@ -211,11 +211,16 @@ fn choose<S: HasField>(state: &mut S, at: usize, tx: &mut Tx) {
     });
 }
 
+/// Whether a list or what an answer says is seen, which has Enter, Tab, Escape and the arrows before the app.
+pub fn is_seen(field: &Field) -> bool {
+    !field.options.list.is_empty() || field.options.said.is_some()
+}
+
 /// The list of what can be chosen, or the card of the link under the mouse, while there is one. The app puts it at the root of its view, so that nothing cuts it.
 pub fn options<S: HasField>(state: &S, cx: &mut Cx<S>) -> Option<El> {
     let field = state.field();
     let options = &field.options;
-    if options.list.is_empty() && options.said.is_none() {
+    if !is_seen(field) {
         return peek::draw(field, cx);
     }
     let theme = field.theme;

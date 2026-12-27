@@ -175,6 +175,7 @@ impl Person {
     /// Whether the list is seen.
     fn has_list(&mut self) -> bool {
         self.window.step_frame().unwrap();
+        assert_eq!(options::is_seen(&self.window.state_mut().field), self.window.runtime_mut().find("rubric-list").is_some());
         self.window.runtime_mut().find("rubric-options").is_some()
     }
 
