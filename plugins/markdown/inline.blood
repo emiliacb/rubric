@@ -14,7 +14,7 @@ priv fn push_pair(from: u64, inside: u64, outside: u64, to: u64, style: u32, mut
     out.push(rubric.Range { from: outside, to, style: MARK, hides: true, near_from: from, near_to: to })
 }
 
-priv fn inline(text: str, from: u64, to: u64, mut out: Vec<rubric.Range>) {
+priv fn inline(text: str, from: u64, to: u64, mut out: Vec<rubric.Range>, mut links: Vec<rubric.Link>) {
     let line: [u8] = text
     let runs: Vec<Run> = []
     let brackets: Vec<Bracket> = []
@@ -32,7 +32,7 @@ priv fn inline(text: str, from: u64, to: u64, mut out: Vec<rubric.Range>) {
             if next > to { next = to }
             runs.push(run_of(text, from, at, next, to))
         } else if c == '[' {
-            let end = note_link(line, at, to, mut out)
+            let end = note_link(line, at, to, mut out, mut links)
             if end == at { brackets.push(Bracket { at, runs: runs.len() }) } else { next = end }
         } else if c == ']' {
             if brackets.try_pop() is .Some(bracket) {
@@ -41,6 +41,7 @@ priv fn inline(text: str, from: u64, to: u64, mut out: Vec<rubric.Range>) {
                     push_emphasis(mut runs, bracket.runs, mut out)
                     let start = if bracket.at > from && line[bracket.at - 1] == '!' { bracket.at - 1 } else { bracket.at }
                     push_pair(start, bracket.at + 1, at, end, LINK, mut out)
+                    links.push(address(line, start, at + 2, end))
                     // A link cannot be inside another one.
                     if start == bracket.at { brackets.clear() }
                     next = end
@@ -50,10 +51,11 @@ priv fn inline(text: str, from: u64, to: u64, mut out: Vec<rubric.Range>) {
             let end = std.bytes.find_byte(line, at, to, '>')
             if end < to && is_address(line, at + 1, end) {
                 push_pair(at, at + 1, end, end + 1, LINK, mut out)
+                links.push(rubric.Link { from: at, to: end + 1, target_from: at + 1, target_to: end })
                 next = end + 1
             }
         } else if c == 'h' || c == 'w' {
-            next = bare_link(line, from, at, to, if brackets.is_empty() { '<' } else { ']' }, mut out)
+            next = bare_link(line, from, at, to, if brackets.is_empty() { '<' } else { ']' }, mut out, mut links)
         }
         at = next
     }
@@ -83,7 +85,7 @@ priv fn code(line: [u8], at: u64, to: u64, mut out: Vec<rubric.Range>) -> u64 {
 }
 
 /// `[[note]]`, or `[[note|what is read]]`. Answers where it ends, or `at` if it is not one.
-priv fn note_link(line: [u8], at: u64, to: u64, mut out: Vec<rubric.Range>) -> u64 {
+priv fn note_link(line: [u8], at: u64, to: u64, mut out: Vec<rubric.Range>, mut links: Vec<rubric.Link>) -> u64 {
     if at + 1 >= to || line[at + 1] != '[' { return at }
     let end = std.bytes.find_byte(line, at, to, ']')
     if end + 1 >= to || line[end + 1] != ']' || end == at + 2 { return at }
@@ -91,6 +93,7 @@ priv fn note_link(line: [u8], at: u64, to: u64, mut out: Vec<rubric.Range>) -> u
     let bar = std.bytes.find_byte(line, at + 2, end, '|')
     let inside = if bar > at + 2 && bar + 1 < end { bar + 1 } else { at + 2 }
     push_pair(at, inside, end, end + 2, LINK, mut out)
+    links.push(rubric.Link { from: at, to: end + 2, target_from: at + 2, target_to: if inside > at + 2 { bar } else { end } })
     end + 2
 }
 
@@ -127,6 +130,16 @@ priv fn after_address(line: [u8], from: u64, to: u64) -> u64 {
     if end < to && line[end] == ')' { end + 1 } else { from }
 }
 
+/// The link from `start` to `end`, whose address is after the "(" that is before `from`.
+priv fn address(line: [u8], start: u64, from: u64, end: u64) -> rubric.Link {
+    let at = after_blanks(line, from)
+    let is_closed = line[at] == '<'
+    if is_closed { at += 1 }
+    let to = at
+    while to < end - 1 && (if is_closed { line[to] != '>' } else { line[to] > ' ' }) { to += if line[to] == '\\' && to + 2 < end { 2 } else { 1 } }
+    rubric.Link { from: start, to: end, target_from: at, target_to: to }
+}
+
 /// Whether it is an address with its scheme, like "https:".
 priv fn is_address(line: [u8], from: u64, to: u64) -> bool {
     let colon = std.bytes.find_byte(line, from, to, ':')
@@ -145,7 +158,7 @@ priv fn starts(line: [u8], at: u64, to: u64, word: str) -> bool {
 }
 
 /// An address that is written with nothing around, up to `stop`. What ends a sentence is not of it.
-priv fn bare_link(line: [u8], from: u64, at: u64, to: u64, stop: u8, mut out: Vec<rubric.Range>) -> u64 {
+priv fn bare_link(line: [u8], from: u64, at: u64, to: u64, stop: u8, mut out: Vec<rubric.Range>, mut links: Vec<rubric.Link>) -> u64 {
     if at > from && (std.text.is_ascii_alnum(line[at - 1]) || line[at - 1] >= 0x80) { return at + 1 }
     if !starts(line, at, to, "https://") && !starts(line, at, to, "http://") && !starts(line, at, to, "www.") { return at + 1 }
     let end = at
@@ -161,6 +174,7 @@ priv fn bare_link(line: [u8], from: u64, at: u64, to: u64, stop: u8, mut out: Ve
         end -= 1
     }
     out.push(rubric.Range { from: at, to: end, style: LINK })
+    links.push(rubric.Link { from: at, to: end, target_from: at, target_to: end })
     end
 }
 
