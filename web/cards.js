@@ -1,6 +1,11 @@
 /** The cards of the links: what a plugin says of a page or an address. Everything in them comes from the program, and nothing is asked to another site. */
 import { ask } from "./ask.js";
 
+/** The first characters of a text, none of them cut in the middle. */
+function cut(text, most) {
+  return typeof text === "string" ? [...text.slice(0, 2 * most)].slice(0, most).join("") : "";
+}
+
 export class Cards {
   #note;
   #request;
@@ -68,7 +73,7 @@ export class Cards {
     try {
       const answer = await ask(this.#request, path);
       if (answer === null) card = null;
-      else if (typeof answer.title === "string" && answer.title.trim()) card = answer;
+      else if (typeof answer.title === "string" && answer.title.trim()) card = { ...answer, title: cut(answer.title, 300), text: cut(answer.text, 1000) };
       else console.warn(`The card of ${path} has no title`);
     } catch {}
     this.#known.set(path, card);

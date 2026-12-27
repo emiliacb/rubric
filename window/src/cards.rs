@@ -43,13 +43,17 @@ impl Cards {
     }
 }
 
+fn cut(text: &str, most: usize) -> String {
+    text.chars().take(most).collect()
+}
+
 fn card_of(answer: &str) -> Option<Known> {
     let answer = parse_owned(answer).ok()?;
     if answer.is_null() {
         return Some(Known::Nothing);
     }
     let title = text(&answer, "title").filter(|title| !title.trim().is_empty())?;
-    Some(Known::Ready(Card { title, text: text(&answer, "text").unwrap_or_default(), picture: text(&answer, "picture"), is_video: answer.get("isVideo").and_then(Value::as_bool) == Some(true) }))
+    Some(Known::Ready(Card { title: cut(&title, 300), text: cut(&text(&answer, "text").unwrap_or_default(), 1000), picture: text(&answer, "picture"), is_video: answer.get("isVideo").and_then(Value::as_bool) == Some(true) }))
 }
 
 /// The app calls `options::answered`, which gives here what is for a card.
@@ -137,4 +141,16 @@ pub(crate) fn draw<S: HasField>(field: &Field, path: String, words: String, colo
     let card = card.press_scale(0.98).press_motion(press, press);
     let card = if is_over { card.shadow(4.0, 16.0, rune::Color::srgb(0).alpha(0.12)) } else { card };
     rune::el().w_full().py(space(field)).child(card.child(said).children(picture).children(play))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_keeps_only_the_start_of_a_long_text() {
+        let answer = format!(r#"{{ "title": "{}", "text": "{}" }}"#, "😀".repeat(5000), "ñ".repeat(5000));
+        let Some(Known::Ready(card)) = card_of(&answer) else { panic!("no card") };
+        assert_eq!((card.title, card.text), ("😀".repeat(300), "ñ".repeat(1000)));
+    }
 }

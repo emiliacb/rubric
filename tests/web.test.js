@@ -644,6 +644,12 @@ test("a link that is alone in its line has a card below it", async () => {
   expect(await browser.errors).toEqual([]);
 });
 
+test("a card with a long text keeps only its start", async () => {
+  await startCards("[[a]]\nend");
+  await answer(0, { title: "😀".repeat(5000), text: "ñ".repeat(5000) });
+  expect((await cards())[0]).toBe(`${"😀".repeat(300)}, ${"ñ".repeat(1000)}`);
+});
+
 test("a card stays while the cursor is in its link, and an address is not asked while it is written", async () => {
   await startCards("[[a]]\nb");
   await answer(0, { title: "A" });
