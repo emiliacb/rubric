@@ -780,14 +780,32 @@ fn what_the_app_writes_in_a_field_can_be_undone() {
 fn a_style_is_given_to_what_is_selected_and_says_that_it_is_on() {
     let mut person = person_with_message();
     person.write("one two");
-    assert!(!person.window.state_mut().field.has_selected());
+    assert!(person.window.state_mut().field.selected_at().is_none());
     person.key("alt+shift+left");
-    assert!(person.window.state_mut().field.has_selected());
     person.window.update(|ui, tx| { field::format(ui, "bold", tx); });
     let field = &person.window.state_mut().field;
     assert_eq!((field.note.text(), field.now().collect::<Vec<_>>()), ("one **two**".into(), vec!["bold"]));
     person.key("cmd+z");
     assert_eq!(person.window.state_mut().field.note.text(), "one two");
+}
+
+#[test]
+fn it_says_where_what_is_selected_starts() {
+    let mut person = person_with_message();
+    person.write("one two\nthree four");
+    let end = person.window.runtime_mut().find("cursor").unwrap();
+    person.key("cmd+up");
+    let start = person.window.runtime_mut().find("cursor").unwrap();
+    person.key("cmd+shift+down");
+    let down = person.window.state_mut().field.selected_at().unwrap();
+    let middle = down[1] + down[3] / 2.0;
+    person.key("cmd+shift+up");
+    assert!(person.window.state_mut().field.selected_at().is_none());
+    person.key("cmd+down");
+    person.key("cmd+shift+up");
+    let up = person.window.state_mut().field.selected_at().unwrap();
+    assert!(middle < end.1 && (middle - start.1).abs() < 1.0 && (down[0] - start.0).abs() < 1.0, "{down:?} {start:?}");
+    assert_eq!(up, down);
 }
 
 #[test]
