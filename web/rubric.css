@@ -9,6 +9,7 @@
   --rubric-card-height: 6.2em;
   --rubric-card-width: 34em;
   --rubric-time-picture: 200ms;
+  --rubric-time-peek: 150ms;
   caret-color: var(--rubric-cursor);
   overflow: auto;
   outline: 0;
@@ -89,6 +90,27 @@
 }
 .rubric-card.arrived::part(words), .rubric-card.arrived::part(picture) { animation: rubric-arrive var(--rubric-time-picture) cubic-bezier(0.23, 1, 0.32, 1); }
 @keyframes rubric-arrive { from { opacity: 0; } }
+
+/* The card of a link that is among other words. It grows out of its link, and goes away faster than it comes. */
+.rubric-peek {
+  position: fixed;
+  inset: auto;
+  width: min(var(--rubric-card-width), 100vw);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  opacity: 0;
+  transition: opacity calc(var(--rubric-time-peek) * 0.6) cubic-bezier(0.23, 1, 0.32, 1), display var(--rubric-time-peek) allow-discrete, overlay var(--rubric-time-peek) allow-discrete;
+}
+.rubric-peek:popover-open {
+  opacity: 1;
+  transition: opacity var(--rubric-time-peek) cubic-bezier(0.23, 1, 0.32, 1), scale var(--rubric-time-peek) cubic-bezier(0.23, 1, 0.32, 1);
+}
+@starting-style { .rubric-peek:popover-open { opacity: 0; scale: 0.97; } }
+@media (prefers-reduced-motion: reduce) { .rubric-peek { scale: 1 !important; } }
+.rubric-peek .rubric-card { width: 100%; margin: 0.3em 0; box-shadow: 0 4px 16px rgb(0 0 0 / 0.12); }
 
 /* What is completed. It is out of the note, and gets the colors and the font of it. */
 .rubric-options {

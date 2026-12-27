@@ -283,7 +283,8 @@ const LINKS = { name: "links", address: "/links", complete: [{ starts: "[[", end
 const startOptions = (text) => browser.value(`start(${JSON.stringify(text)}, { request: (method, path, body) => new Promise((answer, fail) => asked.push({ said: [method, path, body], answer, fail })) }).then(() => {
   window.asked = [];
   const { setTimeout: wait } = window;
-  window.isFast ||= Boolean(window.setTimeout = (does, time) => wait(does, time === 5000 ? 100 : time));
+  window.limit = 100;
+  window.isFast ||= Boolean(window.setTimeout = (does, time) => wait(does, time === 5000 ? window.limit : time));
   editor.addPlugin(${JSON.stringify(LINKS)});
 })`);
 const answer = async (i, value) => {
@@ -594,7 +595,7 @@ test("a file that is dropped is written where it falls, and never opens", async 
 const CARDS = { name: "cards", address: "/cards", card: [{ starts: "[[", route: "GET /note?of=" }, { starts: "https://", route: "GET /page?of=" }] };
 /** A note where each card waits in `asked` until the test answers it. */
 const startCards = async (text) => {
-  await browser.value(`(window.asked = [], start(${JSON.stringify(text)}, { picture: (address) => address.endsWith("no") ? null : "/tests/previews/" + address, request: (method, path) => new Promise((answer, fail) => asked.push({ said: [method, path], answer, fail })) }).then(() => { document.activeElement.blur(); editor.addPlugin(${JSON.stringify(CARDS)}); }))`);
+  await browser.value(`(window.limit = 5000, window.asked = [], start(${JSON.stringify(text)}, { picture: (address) => address.endsWith("no") ? null : "/tests/previews/" + address, request: (method, path) => new Promise((answer, fail) => asked.push({ said: [method, path], answer, fail })) }).then(() => { document.activeElement.blur(); editor.addPlugin(${JSON.stringify(CARDS)}); }))`);
   await browser.value(FRAME);
 };
 /** Each card that is seen: its words, and what else it has. */
@@ -652,6 +653,77 @@ test("a card stays while the cursor is in its link, and an address is not asked 
   await press(0);
   expect(await browser.value("links")).toEqual(["https://x.org/ab", "a"]);
   expect((await note()).at).toEqual(at);
+});
+
+test("a link among other words has its card while the mouse rests on it", async () => {
+  const wait = (time) => browser.value(`new Promise((done) => setTimeout(done, ${time}))`);
+  await startCards("see [[a]] and [[none]] or https://x.org/v, with words");
+  expect(await asked()).toEqual([]);
+  const move = async (words) => {
+    const [x, y] = await browser.value(`(() => { for (const part of document.querySelector("#note > div > div").childNodes) if (part.textContent === "${words}") { const place = document.createRange(); place.selectNodeContents(part); const { x, y, width, height } = place.getBoundingClientRect(); return [x + Math.min(width / 2, 20), y + height / 2]; } })()`);
+    await browser.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    return [x, y];
+  };
+  const peek = () => browser.value('document.querySelector(".rubric-peek:popover-open .rubric-card")?.shadowRoot.textContent ?? null');
+  await move("a");
+  await wait(100);
+  await move("see ");
+  await wait(350);
+  expect(await asked()).toEqual([]);
+  await move("a");
+  await wait(350);
+  expect(await asked()).toEqual(["GET /cards/note?of=a"]);
+  expect(await peek()).toBe(null);
+  await answer(0, { title: "A", text: "said" });
+  expect(await peek()).toBe("Asaid");
+  // The mouse can go to it, and a press on it is one on the link.
+  const [x, y] = await browser.value('(() => { const { x, y } = document.querySelector(".rubric-peek").getBoundingClientRect(); return [x + 30, y + 30]; })()');
+  await browser.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  await wait(250);
+  expect(await peek()).toBe("Asaid");
+  for (const type of ["mousePressed", "mouseReleased"]) await browser.cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+  expect(await browser.value("links")).toEqual(["a"]);
+  expect(await peek()).toBe(null);
+  // One with no card, or that is left before it arrives, shows nothing.
+  await move("none");
+  await wait(350);
+  await answer(1, null);
+  expect(await peek()).toBe(null);
+  await move("https://x.org/v");
+  await wait(350);
+  await move(", with words");
+  await wait(200);
+  await answer(2, { title: "V" });
+  expect(await peek()).toBe(null);
+  await move("a");
+  await wait(350);
+  expect(await peek()).toBe("Asaid");
+  await browser.value('document.querySelector("#note").focus()');
+  await browser.key("right");
+  expect(await peek()).toBe(null);
+  expect((await asked()).length).toBe(3);
+  await browser.value("editor.close()");
+  expect(await browser.value('document.querySelectorAll(".rubric-peek").length')).toBe(0);
+  expect(await browser.errors).toEqual([]);
+});
+
+test("a touch on a link shows its card, and a touch on the card opens it", async () => {
+  await startCards("see [[a]] here");
+  const tap = async (what) => {
+    const [x, y] = await browser.value(`(() => { const { x, y, width, height } = ${what}.getBoundingClientRect(); return [x + Math.min(20, width / 2), y + Math.min(20, height / 2)]; })()`);
+    await browser.cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    await browser.cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await browser.value("new Promise((done) => setTimeout(done, 100))");
+  };
+  await tap('document.querySelector("#note .link:not(.hidden)")');
+  expect(await asked()).toEqual(["GET /cards/note?of=a"]);
+  await answer(0, { title: "A" });
+  expect(await browser.value("links")).toEqual([]);
+  // A mouse that is somewhere else does not close it.
+  for (const x of [30, 32]) await browser.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y: 30 });
+  await browser.value("new Promise((done) => setTimeout(done, 250))");
+  await tap('document.querySelector(".rubric-peek:popover-open")');
+  expect(await browser.value("links")).toEqual(["a"]);
 });
 
 test("the files that are built are enough", async () => {

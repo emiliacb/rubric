@@ -2,6 +2,7 @@
 import { ALL, LETTER, LINE, Note, WORD } from "./note.js";
 import { Cards } from "./cards.js";
 import { Options } from "./options.js";
+import { Peek } from "./peek.js";
 
 const PART = 100; // lines drawn together, so the browser skips the ones that are not seen
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -114,6 +115,7 @@ export class Editor {
   #stop = new AbortController();
   #options;
   #cards;
+  #peek;
 
   constructor(root, note, { marks, onChange, onEnter, hint, onLink, picture, onPictures, request }) {
     this.#root = root;
@@ -140,6 +142,7 @@ export class Editor {
         if (!this.#composing) this.#dress();
       },
     });
+    this.#peek = new Peek(root, { linkOf: (event) => this.#peekOf(event), cards: this.#cards, onLink, signal: this.#stop.signal });
     root.classList.add("rubric");
     root.contentEditable = "true";
     root.role = "textbox";
@@ -174,7 +177,10 @@ export class Editor {
     on(root, "click", (event) => {
       const link = this.#link;
       this.#link = null;
-      if (link && event.detail < 2 && this.#linkOf(event)?.from === link.from) this.#onLink(link.text);
+      if (!link || event.detail > 1 || this.#linkOf(event)?.from !== link.from) return;
+      const peek = event.pointerType === "touch" && this.#peekOf(event);
+      if (peek) this.#peek.open({ ...peek, stays: true });
+      else this.#onLink(link.text);
     });
     on(root, "contentvisibilityautostatechange", ({ target, skipped }) => {
       // Chrome says it of every new part, also of the ones that are seen, so then it is measured.
@@ -331,6 +337,19 @@ export class Editor {
     const [from, to] = [this.note.anchor, this.note.head].sort((a, b) => a - b);
     const isInside = document.activeElement === this.#root && from <= link.to && to >= link.from;
     return this.#marks || isInside ? null : link;
+  }
+
+  /** The link under the mouse that has a card which is not in its line. */
+  #peekOf({ target, clientX, clientY }) {
+    if (this.#marks || this.#composing || this.#cards.isEmpty || !this.#root.contains(target) || target.parentNode?.parentNode?.parentNode !== this.#root) return null;
+    if (target.parentNode.querySelector(":scope > .rubric-card")) return null;
+    const { offsetNode, offset } = document.caretPositionFromPoint(clientX, clientY) ?? {};
+    const byte = this.#byteOf(offsetNode, offset);
+    const link = byte === null ? null : this.note.linkAt(byte);
+    const path = link && this.#cards.pathOf(byte, false);
+    if (!path) return null;
+    const { left, top, bottom } = target.getBoundingClientRect();
+    return { ...link, path, left, top, bottom };
   }
 
   /** Draws the styles of the lines that are seen, and hides their marks or shows them. */

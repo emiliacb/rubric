@@ -36,6 +36,12 @@ export class Cards {
     return "";
   }
 
+  /** What was answered for a path, or a promise of it. */
+  get(path) {
+    if (!this.#known.has(path)) this.#known.set(path, this.#ask(path));
+    return this.#known.get(path);
+  }
+
   /** Until its card arrives it says only the words. */
   draw(path, words) {
     const element = document.createElement("span");
@@ -44,8 +50,7 @@ export class Cards {
     // What is in it is not in the text of the note.
     element.attachShadow({ mode: "open" });
     this.#fill(element, { title: words });
-    if (!this.#known.has(path)) this.#known.set(path, this.#ask(path));
-    const known = this.#known.get(path);
+    const known = this.get(path);
     if (known instanceof Promise) {
       known.then((card) => {
         if (!card) return this.#onNone();
