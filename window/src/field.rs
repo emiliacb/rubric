@@ -11,7 +11,7 @@ pub struct Field {
     pub shows_marks: bool,
     pub theme: Theme,
     /// The key of the element of the app that scrolls, if the field is as high as its text. Without it the field fills its place, and scrolls.
-    pub scroller: Option<&'static str>,
+    pub scroller: Option<String>,
     /// The name of its element.
     key: &'static str,
     /// The names of the styles that the core gives, and what draws each one.
@@ -39,6 +39,8 @@ pub trait HasField: 'static {
     fn field_mut(&mut self) -> &mut Field;
     /// The text of the field is another one now.
     fn text_changed(&mut self, _tx: &mut Tx) {}
+    /// The keys go to the field now, or no more.
+    fn focus_changed(&mut self, _is_focused: bool, _tx: &mut Tx) {}
     /// A link was pressed: its address, or the words between "[[" and "]]".
     fn link_pressed(&mut self, _link: &str, _tx: &mut Tx) {}
 }
@@ -128,7 +130,7 @@ impl Field {
 
     fn show(&self, tx: &mut Tx) {
         let (line, _) = self.note.place_of(self.note.head);
-        tx.scroll_into_view_in(self.scroller.unwrap_or(self.key), format!("{}/lines/{}/cursor", self.key, self.note.lines[line].id));
+        tx.scroll_into_view_in(self.scroller.as_deref().unwrap_or(self.key), format!("{}/lines/{}/cursor", self.key, self.note.lines[line].id));
         tx.instant();
     }
 
@@ -484,7 +486,7 @@ fn draw_sign(sign: Sign, size: f32, colors: &Colors) -> (f32, El) {
 pub fn view<S: HasField>(state: &S, cx: &mut Cx<S>) -> El {
     let field = state.field();
     let theme = field.theme;
-    let colors = (theme.colors)(cx.system_dark());
+    let colors = if cx.system_dark() { theme.dark } else { theme.light };
     let note = &field.note;
     let places = Places { cursor: note.place_of(note.head), from: note.place_of(note.selected().start), to: note.place_of(note.selected().end) };
     let rows = rune::col().key("lines").w_full().growth(GrowthSpec::default()).virtual_rows(
@@ -499,10 +501,11 @@ pub fn view<S: HasField>(state: &S, cx: &mut Cx<S>) -> El {
         .padding(theme.padding)
         .fill(colors.back)
         .focusable(true)
-        .on_focus_change(|state: &mut S, is_focused, _| {
+        .on_focus_change(|state: &mut S, is_focused, tx| {
             let field = state.field_mut();
             field.is_focused = is_focused;
             field.composed.clear();
+            state.focus_changed(is_focused, tx);
         })
         .on_key(pressed::<S>)
         .on_drag(dragged::<S>)
