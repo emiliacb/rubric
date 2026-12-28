@@ -1,6 +1,6 @@
 /** The editor in a page. The browser gives the cursor, the selection and what the keyboard composes; the core has the text, and what is seen is drawn again from it. */
 import { ADD_COLUMN, ADD_ROW, ALL, BELOW, ERASES, LEAVE_DOWN, LEAVE_UP, LETTER, LINE, NEXT, Note, PREVIOUS, REMOVE_COLUMN, REMOVE_ROW, WORD, WROTE } from "./note.js";
-import { boxAt, boxesOf, cellsOf, isLacking, isRow } from "./cells.js";
+import { boxAt, boxesOf, cellsOf, fit, isLacking, isRow, rowsOf } from "./cells.js";
 import { Cards } from "./cards.js";
 export { Cards };
 import { Options } from "./options.js";
@@ -118,6 +118,10 @@ export class Editor {
   #seen = new WeakMap();
   /** What each line has drawn: its styles, and its parts. */
   #looks = new WeakMap();
+  /** How far the row was scrolled that each new line takes the place of. */
+  #slid = new WeakMap();
+  /** The width where the tables were fitted. */
+  #width = 0;
   /** The selection whose marks are seen. It waits while the mouse is pressed, so that what is under it does not move. */
   #near = null;
   #pressing = false;
@@ -211,6 +215,14 @@ export class Editor {
       else this.#onLink(link.text);
     });
     on(root, "pointermove", (event) => this.#follow(event));
+    root.addEventListener("scroll", ({ target }) => {
+      if (target !== root && isRow(target)) for (const row of rowsOf(target)) row.scrollLeft = target.scrollLeft;
+    }, { capture: true, signal: this.#stop.signal });
+    const resized = new ResizeObserver(() => {
+      if (!this.#composing && root.clientWidth !== this.#width) this.#dress();
+    });
+    resized.observe(root);
+    this.#stop.signal.addEventListener("abort", () => resized.disconnect());
     on(root, "contentvisibilityautostatechange", ({ target, skipped }) => {
       // Chrome says it of every new part, also of the ones that are seen, so then it is measured.
       if (skipped) this.#seen.delete(target);
@@ -483,6 +495,9 @@ export class Editor {
     let first = 0;
     let isLost = this.#isPast;
     const before = this.#composing ? this.#before : null;
+    const isResized = this.#root.clientWidth !== this.#width;
+    this.#width = this.#root.clientWidth;
+    const tables = new Map();
     for (const part of before?.parts ?? this.#root.children) {
       const count = before?.lines.get(part)?.size ?? part.childElementCount;
       if (this.#isSeen(part)) {
@@ -494,10 +509,18 @@ export class Editor {
           if (row) row.count = columns;
           // The browser changes the lines where something is composed, and can join them with the ones around.
           if (before && line >= before.from - 1 && line <= before.to + 1) continue;
-          isLost = this.#dressLine(line, row ? { ...look, parts: row.parts } : look, row) || isLost;
+          const isNew = this.#dressLine(line, row ? { ...look, parts: row.parts } : look, row);
+          isLost ||= isNew;
+          if (row && (isNew || isResized)) tables.set(rowsOf(this.#lines[line])[0], part);
         }
       }
       first += count;
+    }
+    for (const [row, part] of tables) {
+      const rows = rowsOf(row);
+      const left = Math.max(...rows.map((one) => this.#slid.get(one) ?? one.scrollLeft));
+      for (const one of rows) this.#slid.delete(one);
+      fit(rows, part.clientWidth, left);
     }
     if (isLost && !this.#composing && !this.#pressing && document.activeElement === this.#root) this.#select();
     // The cursor can be in the link now, with the mouse still.
@@ -722,7 +745,7 @@ export class Editor {
     const x = this.#column ?? cursor.left;
     let into = target;
     if (isRow(target)) {
-      const boxes = [...target.querySelectorAll(":scope > .rubric-box")];
+      const boxes = [...target.querySelectorAll(":scope > .rubric-box")].filter((one) => !isLacking(one));
       const its = box ? [...own.querySelectorAll(":scope > .rubric-box")].indexOf(box) : boxes.findIndex((one) => x < one.getBoundingClientRect().right);
       into = boxes[its] ?? boxes.at(-1);
     }
@@ -767,6 +790,12 @@ export class Editor {
     const cursor = this.#cursor();
     if (!cursor) return;
     let { top, bottom } = cursor;
+    const row = this.#lines[this.note.placeOf(this.note.head).line];
+    if (row.classList.contains("rubric-wide")) {
+      const { left, right } = row.getBoundingClientRect();
+      const beside = 12; // the space at the sides of a cell
+      row.scrollLeft += Math.min(cursor.left - left - beside, Math.max(cursor.left - right + beside, 0));
+    }
     let isFar = false;
     let isMoved = false;
     // What scrolls can be the root or something around it.
@@ -820,7 +849,11 @@ export class Editor {
       const lines = this.note.lines.slice(first, first + added).map(drawLine);
       const part = old[0].parentNode;
       const fresh = document.createDocumentFragment();
-      for (const line of lines) fresh.append(line);
+      const left = Math.max(...old.map((line) => this.#slid.get(line) ?? line.scrollLeft));
+      for (const line of lines) {
+        fresh.append(line);
+        this.#slid.set(line, left);
+      }
       old[0].before(fresh);
       for (const line of old) {
         const its = line.parentNode;

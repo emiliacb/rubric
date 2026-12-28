@@ -3,8 +3,29 @@ namespace markdown
 
 @derive(Copy) priv struct Cell { from: u64, to: u64 }
 
-/// The cells of a line whose words start at `from`. The "|" at its two ends can be left out.
-priv fn cells(line: [u8], from: u64) -> Vec<Cell> {
+/// Without one a line is not of a table, as a "^id" that is just below it.
+priv fn has_pipe(line: [u8]) -> bool { std.bytes.find_byte(line, 0, line.len(), '|') < line.len() }
+
+/// The cells of a line whose words start at `from`. The "|" at its two ends can be left out, and one in a code that closes, or after a "\", is of the words.
+priv fn cells(line: [u8], from: u64) -> Vec<Cell> { cut(line, from, true) }
+
+/// Where a code that starts at `from` ends, or where its marks do if it does not close.
+priv fn after_code(line: [u8], from: u64) -> u64 {
+    let size = run(line, from)
+    let at = from + size
+    while at < line.len() {
+        if line[at] != '`' {
+            at += 1
+            continue
+        }
+        let other = run(line, at)
+        at += other
+        if other == size { return at }
+    }
+    from + size
+}
+
+priv fn cut(line: [u8], from: u64, has_code: bool) -> Vec<Cell> {
     let out: Vec<Cell> = []
     let at = if from < line.len() && line[from] == '|' { from + 1 } else { from }
     let start = at
@@ -13,7 +34,7 @@ priv fn cells(line: [u8], from: u64) -> Vec<Cell> {
             out.push(Cell { from: start, to: at })
             start = at + 1
         }
-        at += if line[at] == '\\' { 2 } else { 1 }
+        at = if has_code && line[at] == '`' { after_code(line, at) } else if line[at] == '\\' { at + 2 } else { at + 1 }
     }
     if out.is_empty() || after_blanks(line, start) < line.len() { out.push(Cell { from: start, to: line.len() }) }
     out

@@ -202,10 +202,12 @@ priv fn put_grid(mut n: rubric.Note, t: Table, g: Grid, place: Inside) -> Option
     write(mut n, t.from, t.to, out, Selected { from: found[0], to: found[0] })
 }
 
-/// Puts in line the columns of the table where the cursor is, as a part of the last edit. While the rule is being written it waits.
+/// Puts in line the columns of the table where the cursor is, as a part of the last edit. While the rule is being written it waits, and where a code has a "|": one that is not closed yet can have taken it from the next cell.
 pub fn align(mut n: rubric.Note) -> Option<rubric.Change> {
     let (t, spot) = here(n) ?? return .None
     let other = spot_at(n, t, n.anchor) ?? return .None
+    let own = text_of(n, t.rows[line_of(spot.row)])
+    if cut(own, after_blanks(own, 0), false).len() > cells(own, after_blanks(own, 0)).len() { return .None }
     let g = grid_of(n, t, n.head)
     let places: [Inside; 2] = [
         Inside { row: other.row, column: other.column, at: nearest(other, n.anchor) - other.from },
@@ -457,6 +459,8 @@ pub fn in_table(mut n: rubric.Note, what: InTable) -> Option<rubric.Change> {
         .RemoveRow => {
             let _ = g.rows.try_remove(row)
             if g.rows.is_empty() { return remove_table(mut n, t) }
+            // The rule has to have as many cells as the line that is above it now.
+            for _ in columns..g.rows[0].len() { g.sides.push((false, false)) }
             put_grid(mut n, t, g, Inside { row: std.num.min(row, g.rows.len() - 1), column: std.num.min(column, columns - 1), at: 0 })
         }
         .RemoveColumn => {

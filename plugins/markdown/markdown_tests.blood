@@ -150,7 +150,8 @@ test "tables" {
     assert wrong([
         ("a|b\n-|-", "table+header: {cell a}<|>{cell b}\nrule+table: <-><|><->"),
         ("| a | *b* |\n|--|--|\n| | `c` |", "table+header: <| >{cell a}< | ><*>{italic+cell b}<*>< |>\n$rule\ntable: <|>{cell  }<| ><`>{code+cell c}<`>< |>"),
-        ("  | a |b| \n|--|--|\nc", "table+header: <  | >{cell a}< |>{cell b}<| >\n$rule\ntable: {cell c}"),
+        ("  | a |b| \n|--|--|\nc", "table+header: <  | >{cell a}< |>{cell b}<| >\n$rule\nc"),
+        ("|a|b|\n|--|--|\n|`c|d`|\n^id", "table+header: <|>{cell a}<|>{cell b}<|>\n$rule\ntable: <|><`>{code+cell c|d}<`><|>\n<^id>"),
         ("|a|b|\n|--|--|\n|c\\|d|[[e\\|f]]|g|", "table+header: <|>{cell a}<|>{cell b}<|>\n$rule\ntable: <|>{cell c}<\\>{cell |d}<|><[[><e><\\|>{link+cell f}<]]><|>{cell g}<|>"),
         ("|a|b|\n|--|--|\n\n|c|d|", "table+header: <|>{cell a}<|>{cell b}<|>\n$rule\n\n|c|d|"),
         ("|a|b|\n|--|--|\n# c\n|d", "table+header: <|>{cell a}<|>{cell b}<|>\n$rule\nheading-1: <# >c\n|d"),
