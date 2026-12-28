@@ -39,6 +39,21 @@ test("a fold opens when it is pressed, or when the program says", async () => {
   expect(await browser.value("changes.open(5) ?? [opened, document.querySelectorAll('.rubric-folded').length]")).toEqual([[], 0]);
 });
 
+test("a fold that opens leaves the other lines as they are, with their focus and what was scrolled", async () => {
+  const row = (word, cells = 12) => `| ${Array(cells).fill(word).join(" | ")} |`;
+  const text = `one\ntwo\nthree\n\n${row("a long header", 11)}\n${row("---", 11)}\n${row("words", 11)}\n${row("more", 11)}\n${row("last", 11)}`;
+  await start({ before: text, after: text, parts: [{ is: "same", count: 1 }, { is: "folded", count: 2 }, { is: "same", count: 4 }, { is: "folded", count: 1 }, { is: "same", count: 1 }] });
+  const rows = () => browser.value('[...document.querySelectorAll(".rubric-row")].map((one) => [one.scrollLeft, one.querySelectorAll(".rubric-box").length])');
+  await browser.value('window.line = document.querySelector("#note > div > *"), document.querySelector(".rubric-row").scrollLeft = 80, document.querySelector(".rubric-folded").focus()');
+  await browser.key("enter");
+  expect(await rows()).toContainEqual([80, 11]);
+  expect(await browser.value('[line === document.querySelector("#note > div > *"), document.activeElement.textContent, opened]')).toEqual([true, "two", [1]]);
+  await browser.key("tab");
+  expect(await browser.value("document.activeElement === document.querySelector('.rubric-row')")).toBe(true); // what comes after it, and not the start of the page
+  await browser.value("changes.open(3)"); // in the middle of the table, whose rows then go together
+  expect(await rows()).toEqual(Array(4).fill([80, 11]));
+});
+
 test("it goes to the next change and to the one before, and around", async () => {
   expect(await browser.value("[changes.go(1), changes.go(1), changes.go(-1), changes.go(-1), changes.go(1)]")).toEqual([0, 3, 0, 19, 0]);
   expect(await browser.value("[...document.querySelectorAll('.rubric-chosen')].map((line) => line.className.match(/added|removed/)[0])")).toEqual(["removed", "added"]);
