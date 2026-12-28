@@ -38,7 +38,9 @@ impl Peek {
 
 pub(crate) fn moved<S: HasField>(state: &mut S, event: PointerEvent, tx: &mut Tx) {
     let field = state.field_mut();
-    tx.live_only();
+    if !field.tools.moved([event.window_x, event.window_y]) {
+        tx.live_only();
+    }
     if event.pressing || event.touch() {
         return;
     }

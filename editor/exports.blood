@@ -230,6 +230,21 @@ pub fn in_table(note: u64, what: u32, mut out: [u32]) -> u32 {
     act(note, mut out) { mut n => markdown.in_table(mut n, does) }
 }
 
+/// Goes to a cell of the row of a place, and writes it if the row has not so many. It is `REFUSED` where there is no row.
+@export("rubric_to_cell")
+pub fn to_cell(note: u64, at: u32, column: u32, mut out: [u32]) -> u32 { act(note, mut out) { mut n => markdown.to_cell(mut n, at.to_u64(), column.to_u64()) } }
+
+/// Fills `out` with where each cell of the line of a place is: where it starts, where its words start and end, and where it ends. It answers how many numbers that is, and if they do not fit it writes none.
+@export("rubric_cells")
+pub fn cells(note: u64, at: u32, mut out: [u32]) -> u32 {
+    let places: Vec<u64> = []
+    let .Some(n) = std.hot.try_box_take<rubric.Note>(note) else { return 0 }
+    markdown.cells_at(n, at.to_u64(), mut places)
+    let _ = std.hot.try_box_put<rubric.Note>(note, move n)
+    if places.len() <= out.len() { for i in 0..places.len() { out[i] = places[i].to_u32() } }
+    places.len().to_u32()
+}
+
 /// Keeps the place of the cursor for something that is written later with `rubric_settle`, and answers its number.
 @export("rubric_wait")
 pub fn wait(note: u64) -> u32 {

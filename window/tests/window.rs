@@ -443,7 +443,7 @@ fn the_rows_of_a_table_that_start_with_no_pipe_have_the_same_columns() {
     person.window.state_mut().field = Field::new("note", text, markdown::style);
     person.window.update(|_, tx| tx.blur());
     person.picture("window-table-pipes.png");
-    for (y, word) in [(33.0, "two"), (87.0, "b\n"), (114.0, "d|")] {
+    for (y, word) in [(36.0, "two"), (68.0, "b\n"), (100.0, "d|")] {
         person.window.state_mut().field.note.select(0, 0);
         person.window.update(|_, tx| tx.blur());
         person.window.step_frames(3).unwrap();
@@ -462,21 +462,157 @@ fn a_table_has_its_columns_in_line() {
     person.window.step_frames(3).unwrap();
     person.picture("window-table.png");
     // The same side is the first letter of the second column in each line.
-    for (y, word) in [(33.0, "What"), (87.0, "`code"), (141.0, "A very"), (195.0, "y |")] {
+    for (y, word) in [(36.0, "What"), (68.0, "`code"), (128.0, "A very"), (187.0, "y |")] {
         person.window.state_mut().field.note.select(0, 0);
-        person.press_at(144.0, y, 1);
+        person.press_at(148.0, y, 1);
         let at = person.note().2;
         assert!(text[at..].starts_with(word), "{word}: {at}");
         person.window.update(|_, tx| tx.blur());
         person.window.step_frames(3).unwrap();
     }
-    person.press_at(253.0, 87.0, 1);
+    person.press_at(257.0, 68.0, 1);
     assert_eq!(person.window.state_mut().links, ["https://a.b"]);
-    // Down from the line above goes in the table, and shows it as it is written.
-    person.press_at(100.0, 247.0, 1);
+    // Up from the line below goes in the table, in the same column, and the table stays.
+    person.press_at(25.0, 244.0, 1);
+    for _ in 0..3 {
+        person.key("up");
+    }
+    assert!(text[person.note().2..].starts_with("| A very"), "{}", &text[person.note().2..]);
+}
+
+/// The text with "^" where the cursor is.
+fn marked(person: &mut Person) -> String {
+    let (mut text, _, head) = person.note();
+    text.insert(head, '^');
+    text
+}
+
+#[test]
+fn an_empty_table_is_written_in_and_its_columns_stay_lined_up() {
+    let mut person = Person::new("");
+    person.window.update(|ui, tx| {
+        field::format(ui, "table", tx);
+    });
+    person.window.step_frames(2).unwrap();
+    person.picture("window-table-empty.png");
+    assert_eq!(marked(&mut person), "| ^    |     |\n| --- | --- |\n|     |     |\n");
+    person.write("Name");
+    assert_eq!(marked(&mut person), "| Name^ |     |\n| ---- | --- |\n|      |     |\n");
+    person.key("tab");
+    person.write("a|b 漢字");
+    assert_eq!(marked(&mut person), "| Name | a\\|b 漢字^ |\n| ---- | --------- |\n|      |           |\n");
+    person.key("tab");
+    person.write("x");
+    person.key("shift+tab");
+    assert_eq!(marked(&mut person), "| Name | a\\|b 漢字^ |\n| ---- | --------- |\n| x    |           |\n");
+    // Enter goes below, and makes a row after the last one.
+    person.key("enter");
+    person.key("enter");
+    person.write("z");
+    assert_eq!(marked(&mut person), "| Name | a\\|b 漢字 |\n| ---- | --------- |\n| x    |           |\n|      | z^         |\n");
+    person.key("tab");
+    person.write("end");
+    assert!(marked(&mut person).ends_with("| z         |\n| end^  |           |\n"), "{}", marked(&mut person));
+    person.picture("window-table-written.png");
+    person.press_at(120.0, 68.0, 1);
+    person.write("q");
+    assert!(marked(&mut person).contains("\n| x    | q^ "), "{}", marked(&mut person));
+}
+
+#[test]
+fn the_keys_of_a_table_stay_in_its_cells_and_leave_it_by_its_edges() {
+    let table = "| ab  | c   |\n| --- | --- |\n| d   |     |";
+    let mut person = Person::new(table);
+    person.window.state_mut().field.note.select(2, 2);
+    for (key, seen) in [("right", "| a^b"), ("right", "| ab^  |"), ("right", "| ^c"), ("right", "| c^"), ("right", "| ^d"), ("left", "| c^"), ("left", "| ^c"), ("left", "| ab^"), ("end", "| ab^"), ("home", "| ^ab"), ("down", "| ^d"), ("up", "| ^ab")] {
+        person.key(key);
+        assert!(marked(&mut person).contains(seen), "{key} {seen}: {}", marked(&mut person));
+    }
+    person.key("backspace");
+    assert_eq!(person.note().0, table);
     person.key("up");
-    person.key("up");
-    assert!(text[..person.note().2].ends_with("| x | y |") || text[..person.note().2].ends_with("| x"));
+    assert_eq!(marked(&mut person), format!("^\n{table}"));
+    person.key("down");
+    person.key("down");
+    person.key("down");
+    assert_eq!(marked(&mut person), format!("\n{table}\n^"));
+    person.write("after");
+    assert_eq!(person.note().0, format!("\n{table}\n\nafter"));
+    for _ in 0..6 {
+        person.key("left");
+    }
+    person.key("backspace");
+    assert_eq!(marked(&mut person), "\n| ab  | c   |\n| --- | --- |\n| d   | ^    |\n\nafter");
+}
+
+#[test]
+fn what_is_written_in_a_table_is_undone_a_word_at_a_time() {
+    let table = "|a|b|\n|-|-|\n|||";
+    let mut person = Person::new(table);
+    person.window.state_mut().field.note.select(2, 2);
+    person.write("long word");
+    assert_eq!(marked(&mut person), "| along word^ | b   |\n| ---------- | --- |\n|            |     |");
+    person.key("cmd+z");
+    assert_eq!(marked(&mut person), "| along^ | b   |\n| ----- | --- |\n|       |     |");
+    person.key("cmd+z");
+    assert_eq!(person.note().0, table);
+}
+
+#[test]
+fn a_cell_that_a_row_lacks_is_written_when_it_is_pressed() {
+    let mut person = Person::new("| one | two |\n|---|---|\n| c |\n\nend");
+    person.press_at(100.0, 68.0, 1);
+    assert_eq!(marked(&mut person), "| one | two |\n| --- | --- |\n| c   | ^    |\n\nend");
+    person.write("x");
+    person.key("cmd+z");
+    person.key("cmd+z");
+    assert_eq!(person.note().0, "| one | two |\n|---|---|\n| c |\n\nend");
+}
+
+#[test]
+fn the_buttons_of_a_table_add_and_remove_a_row_and_a_column() {
+    let mut person = Person::new("above\n\n| a | b |\n| --- | --- |\n| c | d |\n\nend");
+    person.window.state_mut().field.theme.padding = 60.0;
+    person.window.update(|_, _| {});
+    person.window.step_frames(2).unwrap();
+    let move_to = |person: &mut Person, x: f32, y: f32| {
+        person.window.runtime_mut().pointer_move(x, y);
+        person.window.step_frames(2).unwrap();
+    };
+    let press = |person: &mut Person, says: &str| {
+        let (x, y) = person.window.runtime_mut().find(says).unwrap_or_else(|| panic!("no {says}"));
+        person.press_at(x, y, 1);
+    };
+    assert!(person.window.runtime_mut().find("Remove this row").is_none());
+    move_to(&mut person, 80.0, 162.0);
+    person.picture("window-table-buttons.png");
+    press(&mut person, "Add a row below this one");
+    assert_eq!(marked(&mut person), "above\n\n| a   | b   |\n| --- | --- |\n| c   | d   |\n| ^    |     |\n\nend");
+    press(&mut person, "Remove this row");
+    assert_eq!(marked(&mut person), "above\n\n| a   | b   |\n| --- | --- |\n| ^c   | d   |\n\nend");
+    press(&mut person, "Add a column after this one");
+    assert_eq!(marked(&mut person), "above\n\n| a   |     | b   |\n| --- | --- | --- |\n| c   | ^    | d   |\n\nend");
+    person.write("x");
+    assert!(person.window.runtime_mut().find("Remove this row").is_none());
+    move_to(&mut person, 500.0, 300.0);
+    move_to(&mut person, 200.0, 162.0);
+    press(&mut person, "Remove this column");
+    assert_eq!(marked(&mut person), "above\n\n| a   |     |\n| --- | --- |\n| c   | ^x   |\n\nend");
+    move_to(&mut person, 500.0, 300.0);
+    assert!(person.window.runtime_mut().find("Remove this row").is_none());
+}
+
+#[test]
+fn a_selection_over_cells_takes_their_words_and_not_the_table() {
+    let mut person = Person::new("| one | two |\n| --- | --- |\n| 3   | 4   |");
+    person.window.state_mut().field.note.select(3, 31);
+    person.write("x");
+    assert_eq!(marked(&mut person), "| ox^  |     |\n| --- | --- |\n|     | 4   |");
+    person.compose(&["に".into(), "にほん".into(), "日本|".into()]);
+    assert_eq!(person.note().0, "| ox日本\\| |     |\n| -------- | --- |\n|          | 4   |");
+    person.copy(ClipboardContent::new("p|q\nr"));
+    person.key("cmd+v");
+    assert!(person.note().0.starts_with("| ox日本\\|p\\|q r |"), "{}", person.note().0);
 }
 
 #[test]
