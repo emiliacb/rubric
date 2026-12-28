@@ -1064,7 +1064,8 @@ export class Editor {
     const { line } = note.placeOf(note.head);
     const { focusNode, focusOffset } = getSelection();
     // Safari takes an empty line out of the page and writes in its place, and it can write beside a line.
-    if (!this.#isIn(line, focusNode)) {
+    // What is composed over a table that is taken whole goes where it was.
+    if (note.takeTables() || !this.#isIn(line, focusNode)) {
       this.#restore();
       this.#drawAround(note.insert(data));
       return;

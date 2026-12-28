@@ -75,7 +75,8 @@ impl Field {
 
     /// It is false if the cursor is not in a table that is drawn with its cells.
     pub(crate) fn in_table(&mut self, what: InTable) -> bool {
-        !self.shows_marks && self.note.in_table(what)
+        // Enter writes over a table that is taken whole, as the other keys do.
+        !self.shows_marks && !(matches!(what, InTable::Below) && self.note.take_tables()) && self.note.in_table(what)
     }
 
     /// The lines of the table of one, with its rule.

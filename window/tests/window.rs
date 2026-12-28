@@ -621,7 +621,7 @@ fn a_table_that_is_selected_whole_goes_away_or_is_written_over_and_one_undo_brin
     // The two ends of what is selected, and the text that is left before and after what is written.
     for (from, to, before, after) in [(7, 32, "one\n\n", "\n\nend"), (5, 34, "one\n\n", "\n\nend"), (1, 32, "o", "\n\nend"), (7, 37, "one\n\n", "nd")] {
         for (anchor, head) in [(from, to), (to, from)] {
-            for (key, written) in [("backspace", ""), ("delete", ""), ("cmd+x", ""), ("", "xy")] {
+            for (key, written) in [("backspace", ""), ("delete", ""), ("cmd+x", ""), ("enter", "\n"), ("shift+enter", "\n"), ("", "xy")] {
                 let mut person = Person::new(around);
                 person.window.state_mut().field.note.select(anchor, head);
                 if key.is_empty() {

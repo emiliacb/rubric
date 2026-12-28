@@ -229,7 +229,7 @@ impl Note {
     }
 
     /// Selects all of each table that is taken whole, and answers whether there is one.
-    fn take_tables(&mut self) -> bool {
+    pub(crate) fn take_tables(&mut self) -> bool {
         let Some(taken) = self.taken() else { return false };
         let (anchor, head) = if self.anchor < self.head { (taken.start, taken.end) } else { (taken.end, taken.start) };
         self.select(anchor, head);

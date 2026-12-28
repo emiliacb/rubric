@@ -1377,13 +1377,16 @@ const AROUND = `one\n\n${TABLE}\n\nend`;
 test("a table that is selected whole goes away or is written over, and one undo brings it back", async () => {
   // The two ends of what is selected, and the text that is left.
   for (const [from, to, left] of [[7, 32, ["one\n\n", "\n\nend"]], [5, 34, ["one\n\n", "\n\nend"]], [1, 32, ["o", "\n\nend"]], [7, 37, ["one\n\n", "nd"]]]) {
-    for (const [anchor, head] of [[from, to], [to, from]]) for (const key of ["backspace", "delete", "xy"]) {
+    for (const [anchor, head] of [[from, to], [to, from]]) for (const key of ["backspace", "delete", "xy", "enter", "á"]) {
       await start(AROUND);
       await browser.value(`editor.select(${anchor}, ${head})`);
       await browser.value(FRAME);
+      const written = { xy: "xy", enter: "\n", "á": "á" }[key];
       if (key === "xy") await browser.type(key);
+      else if (key === "á") await browser.compose(["´", key]);
       else await browser.key(key);
-      const now = left.join(key === "xy" ? key : "");
+      await browser.value(FRAME);
+      const now = left.join(written ?? "");
       expect({ anchor, head, key, both: await both() }).toEqual({ anchor, head, key, both: [now, now] });
       await browser.key("cmd+z");
       expect({ anchor, head, key, both: await both() }).toEqual({ anchor, head, key, both: [AROUND, AROUND] });
