@@ -2,7 +2,7 @@
 use rubric_window::changes::Changes;
 use rubric_window::markdown;
 use rune::tooling::{HeadlessStepper, HeadlessStepperConfig};
-use rune::{App, AppSpec, Cx, El, ScrollSpec};
+use rune::{App, AppSpec, Cx, El, Key, KeyEvent, Mods, ScrollSpec};
 
 struct Ui {
     changes: Changes,
@@ -90,4 +90,23 @@ fn a_table_that_does_not_fit_scrolls_whole() {
     assert!(added < 600.0 && start.0 > 600.0, "{} to {added}", start.0);
     assert!((header - added).abs() < 1.0, "{header} and {added}");
     picture(&mut window, "window-changes-wide.png");
+}
+
+#[test]
+fn a_fold_opens_with_the_keys() {
+    let mut window = window(SAMPLE, false);
+    for key in [Key::Tab, Key::Enter] {
+        window.runtime_mut().key(KeyEvent { key, mods: Mods::NONE });
+        window.step_frames(3).unwrap();
+    }
+    assert_eq!(window.state_mut().pressed, [5]);
+}
+
+#[test]
+fn a_closed_fold_ends_a_table() {
+    let wide = format!("|{}\\n|{}", " alongword |".repeat(14), " --- |".repeat(14));
+    let text = format!("{wide}\\n\\nsome\\n\\n| a | b |\\n| --- | --- |");
+    let mut window = window(&format!(r#"{{"before":"{text}","after":"{text}\nend","parts":[{{"is":"same","count":2}},{{"is":"folded","count":3}},{{"is":"same","count":2}},{{"is":"added","count":1}}]}}"#), false);
+    let found = ["part 0/line 0/cells", "part 2/line 2", "part 2/line 2/cells"].map(|key| window.runtime_mut().find(key).is_some());
+    assert_eq!(found, [true, true, false], "only the wide table scrolls");
 }

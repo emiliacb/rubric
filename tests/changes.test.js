@@ -50,6 +50,11 @@ test("a text that had nothing has no line that was removed, and parts that are n
   await expect(start({ before: "one", after: "one", parts: [{ is: "same", count: 2 }] })).rejects.toThrow("are not the lines");
 });
 
+test("the rule of a table goes with its header, also when a column came", async () => {
+  await start({ before: "| a |\n| --- |\n| b |", after: "| a | c |\n| --- | --- |\n| b |", parts: [{ is: "removed", count: 2, words: [[], []] }, { is: "added", count: 2, words: [[[6, 7]], [[7, 13]]] }, { is: "same", count: 1 }] });
+  expect((await seen()).filter((line) => line.includes("---"))).toEqual([]);
+});
+
 test("the sign of a row that scrolls stays, and what is read has contrast", async () => {
   const wide = `| ${Array(12).fill("a long header").join(" | ")} |\n| ${Array(12).fill("---").join(" | ")} |\n| ${Array(12).fill("words").join(" | ")} |`;
   await start({ before: wide, after: `${wide}\n| new |`, parts: [{ is: "same", count: 3 }, { is: "added", count: 1 }] });
