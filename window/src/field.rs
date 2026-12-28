@@ -340,7 +340,7 @@ impl Field {
     }
 
     fn text_selected(&self) -> String {
-        self.note.selected_text()
+        if self.shows_marks { self.note.selected_text() } else { self.note.taken_text() }
     }
 
     /// The byte of the note where a letter that is seen is.
