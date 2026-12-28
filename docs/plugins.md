@@ -33,6 +33,7 @@ After `[[any wo` Rubric asks `GET /notes/find?q=any%20wo`. The answer is a list:
 ```
 
 - `insert` goes between `starts` and `ends`. Without it the title does. `text` is seen in small letters below the title, and can be left out.
+- `post` is a path that Rubric asks with POST when that option is chosen, for a plugin that has to prepare what the link leads to. What it answers is not used.
 - `{ "options": [...], "help": "# for a part" }` is a list with a line of help below it.
 - `{ "title": "Text shown", "text": "Any words" }` is for where there is nothing to choose: it is only seen, and Enter leaves the link.
 - With `ends`, what is started closes itself: after `[[` there is `[[]]`, with the cursor inside. To write the end goes over it, and Backspace between the two erases both. In a code nothing is closed or asked.

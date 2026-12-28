@@ -67,8 +67,8 @@ impl HasField for Ui {
         self.given.as_mut().unwrap().push((number, names.collect::<Vec<_>>().join(" ")));
     }
     fn request(&mut self, number: u64, method: &str, path: &str, body: &str, tx: &mut Tx) {
-        assert_eq!((method, body), ("GET", ""));
-        self.asked.push((number, path.into()));
+        assert_eq!(body, "");
+        self.asked.push((number, if method == "GET" { path.into() } else { format!("{method} {path}") }));
         if let Some(answer) = self.answer {
             options::answered(self, number, Some(answer), tx);
         }
@@ -545,6 +545,21 @@ fn a_link_is_completed_with_what_a_plugin_answers() {
     person.press_at(x, y, 1);
     person.write(" b");
     assert_eq!(person.note().0, "a [[two]] b");
+}
+
+#[test]
+fn an_option_that_is_chosen_can_ask_its_plugin_to_do_something() {
+    let mut person = person_with_links("");
+    person.write("[[a");
+    person.answer(1, Some(r#"[{ "title": "Ann" }, { "title": "Ana", "post": "/links/make?of=ana" }]"#));
+    person.key("down");
+    person.key("enter");
+    assert_eq!((person.note().0, person.window.state_mut().asked[2].1.as_str()), ("[[Ana]]".into(), "POST /links/make?of=ana"));
+    person.answer(2, Some(r#"[{ "title": "of no question" }]"#));
+    assert!(!person.has_list());
+    person.write(" [[b");
+    person.answer(4, Some(r#"[{ "title": "b", "post": 7 }]"#));
+    assert!(!person.has_list());
 }
 
 #[test]
