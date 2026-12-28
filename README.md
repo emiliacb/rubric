@@ -26,9 +26,9 @@ What Markdown does not do: emphasis over several lines, a heading underlined wit
 
 | File | Size | With gzip |
 |---|---:|---:|
-| `rubric.js` | 28.1 KB | 10.4 KB |
-| `rubric.wasm` | 152.8 KB | 54.5 KB |
-| `rubric.css` | 9.3 KB | 2.8 KB |
+| `rubric.js` | 46.9 KB | 16.6 KB |
+| `rubric.wasm` | 257.9 KB | 93.1 KB |
+| `rubric.css` | 14.5 KB | 3.8 KB |
 
 A window needs the crate in `window/`. It builds the core by itself, with the `blood` that is in the `PATH`.
 

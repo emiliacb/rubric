@@ -638,6 +638,20 @@ fn a_table_that_is_selected_whole_goes_away_or_is_written_over_and_one_undo_brin
 }
 
 #[test]
+fn shift_and_the_arrows_select_to_the_edge_of_a_note_that_is_a_table() {
+    let text = "| a | b |\n|---|---|\n| c | d |";
+    for (at, key, edge) in [(22, "shift+down", text.len()), (2, "shift+up", 0)] {
+        let mut person = Person::new(text);
+        person.window.state_mut().field.note.select(at, at);
+        person.window.update(|_, _| {});
+        person.window.step_frames(2).unwrap();
+        person.key(key);
+        let (_, anchor, head) = person.note();
+        assert_eq!((anchor, head), (at, edge), "{key}");
+    }
+}
+
+#[test]
 fn a_block_that_is_selected_goes_away_from_above_and_from_below() {
     let empty = "|   |   |\n| --- | --- |\n|   |   |";
     let ruled = format!("---\n\n{empty}");

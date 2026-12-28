@@ -24,7 +24,7 @@ test("each line has its format, its sign and the words that changed", async () =
     "-{#} The boats", "+{##} The boats", "-We have ñandú {🚤} {ten} boats.", "+We have ñandú {🛶} {twelve} boats.", " 6 lines with no changes",
     "-{[ ]} paint the red one", "+{[x]} paint the red one", "  wash it", "+ sell it",
     "-See [the port](https://{old}.example).", "+See [the port](https://{new}.example).",
-    " Boat|Owner", "-Ana|{Tom}", "+Ana|{Tomas}", " Rio|Lucy", "+Sol|Emi",
+    " Boat|Owner", "-Ana|{Tom}", "+Ana|{Tomas}", " Rio|Lucy", "+Sol|Ada",
     "-let boats = {10};", "+let boats = {12};", ' <img src=x onerror="window.ran = 1">',
   ]);
   expect(await browser.value("[typeof ran, document.querySelectorAll('#note img').length, document.querySelector('#note').isContentEditable]")).toEqual(["undefined", 0, false]);
