@@ -92,7 +92,7 @@ export class Changes {
 
   /** Marks the change after the one that is marked, or with -1 the one before, and answers the number of its part. It goes around at the two ends. */
   go(step) {
-    const starts = this.#parts.keys().filter((i) => isChange(this.#parts[i]) && !isChange(this.#parts[i - 1])).toArray();
+    const starts = [...this.#parts.keys()].filter((i) => isChange(this.#parts[i]) && !isChange(this.#parts[i - 1]));
     if (!starts.length) return null;
     const from = this.#chosen ?? (step > 0 ? -1 : this.#parts.length);
     const next = step > 0 ? starts.find((start) => start > from) ?? starts[0] : starts.findLast((start) => start < from) ?? starts.at(-1);
@@ -163,8 +163,9 @@ export class Changes {
     const isSign = (part) => has(part.style, "bullet", "task");
     let parts = cut(all, words, isSign);
     // Marks that changed are seen, or nothing would say what did. The rule of a table goes with its header.
-    const isOnlyMarks = is && parts.length > 0 && parts.every(({ hides }) => hides) && (isRule ? isTable && !changed.has(index - 1) : !parts.some(isSign));
-    if (isOnlyMarks || parts.some((part) => part.isChanged && part.hides && !isSign(part))) parts = parts.map((part) => ({ ...part, hides: part.hides && isSign(part) }));
+    const isWithHeader = isTable && isRule && changed.has(index - 1);
+    const isOnlyMarks = is && parts.length > 0 && parts.every(({ hides }) => hides) && (isRule ? isTable : !parts.some(isSign));
+    if (!isWithHeader && (isOnlyMarks || parts.some((part) => part.isChanged && part.hides && !isSign(part)))) parts = parts.map((part) => ({ ...part, hides: part.hides && isSign(part) }));
     const cells = isTable && !isRule ? note.cellsOf(index) : [];
     if (cells.length) parts = cellsOf(parts, cells, -1);
     const nodes = parts.map((part) => {

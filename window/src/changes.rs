@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use rune::rune_json::{Value, parse_owned};
 use rune::text::TextHighlight;
-use rune::{Align, Cursor, El, InlineAlign, InlineBox, ScrollPos, ScrollSource, TextDecoration, TextStyle, Tx};
+use rune::{Align, Cursor, El, InlineAlign, InlineBox, Key, KeyEvent, Mods, ScrollPos, ScrollSource, TextDecoration, TextStyle, Tx};
 
 use crate::field::{ABOVE, Columns, Field, Piece, Places, SIDE, draw_sign, font, words};
 use crate::style::{Colors, Style, Styler, Theme};
@@ -132,7 +132,8 @@ impl Changes {
         let mut children: Vec<Vec<El>> = self.parts.iter().map(|_| Vec::new()).collect();
         let mut at = 0;
         while at < lines.len() {
-            let table = lines[at..].iter().take_while(|line| line.is_cells() || line.is_away).count();
+            let is_folded = |part: usize| self.parts[part].is == Is::Folded && !self.opened.contains(&part);
+            let table = (at..lines.len()).take_while(|&i| (lines[i].is_cells() || lines[i].is_away) && (i == at || !(lines[i - 1].part + 1..lines[i].part).any(is_folded))).count();
             if table == 0 {
                 let is_code = |at: Option<usize>| at.and_then(|at| lines.get(at)).is_some_and(|line| line.whole.fill.is_some());
                 let (above, below) = (is_code(at.checked_sub(1)), is_code(Some(at + 1)));
@@ -174,20 +175,27 @@ impl Changes {
             for index in first..first + part.count {
                 let whole = field.style_of(&field.note.look(index, None), colors);
                 let is_rule = whole.is_row && whole.is_rule;
-                let has_header = lines.iter().rev().any(|line| std::ptr::eq(line.field, field) && line.index + 1 == index && line.is == part.is);
-                lines.push(Line { field, index, is: part.is, part: at, words: part.words.get(index - first).map_or(&[], Vec::as_slice), whole, is_away: is_rule && (!part.is.is_change() || has_header) });
+                let has_header = || lines.iter().rev().any(|line| std::ptr::eq(line.field, field) && line.index + 1 == index && line.is == part.is);
+                lines.push(Line { field, index, is: part.is, part: at, words: part.words.get(index - first).map_or(&[], Vec::as_slice), whole, is_away: is_rule && (!part.is.is_change() || has_header()) });
             }
         }
         lines
     }
 
-    fn fold<S: 'static>(&self, part: usize, count: usize, gutter: f32, on_open: impl Fn(&mut S, usize, &mut Tx) + 'static, colors: &Colors) -> El {
+    fn fold<S: 'static>(&self, part: usize, count: usize, gutter: f32, on_open: impl Fn(&mut S, usize, &mut Tx) + Clone + 'static, colors: &Colors) -> El {
         let theme = &self.theme;
         let size = theme.size * 0.88;
         let says = format!("{count} {} with no changes", if count == 1 { "line" } else { "lines" });
         let line = if self.is_chosen(part) { (2.0, colors.accent) } else { (1.0, colors.line) };
         let words = rune::text(says.clone()).font(TextStyle::new(size, 400.0).family(theme.font).lh((size * theme.height).round())).color(colors.text);
-        let button = rune::row().w_full().px(theme.size * 0.8).py(theme.size * 0.3).fill(colors.fill).border(line.0, line.1).radius(6.0).hover_border(colors.quiet).cursor(Cursor::Pointer).preserve_focus_on_press(true).label(says).on_press(move |state: &mut S, tx: &mut Tx| on_open(state, part, tx)).child(words);
+        let on_key = on_open.clone();
+        let button = rune::row().w_full().px(theme.size * 0.8).py(theme.size * 0.3).fill(colors.fill).border(line.0, line.1).radius(6.0).hover_border(colors.quiet).cursor(Cursor::Pointer).focusable(true).preserve_focus_on_press(true).label(says).tab_always(true).on_key(move |state: &mut S, event: &KeyEvent, tx: &mut Tx| {
+            let is_enter = event.key == Key::Enter && event.mods == Mods::NONE;
+            if is_enter {
+                on_key(state, part, tx);
+            }
+            is_enter
+        }).on_press(move |state: &mut S, tx: &mut Tx| on_open(state, part, tx)).child(words);
         rune::row().w_full().pl(gutter).py(theme.size * 0.4).child(button)
     }
 
