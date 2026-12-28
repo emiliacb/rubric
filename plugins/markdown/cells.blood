@@ -79,8 +79,9 @@ priv fn count_of(t: Table) -> u64 { t.rows.len() - 1 }
 /// The line of a row, which goes past the rule.
 priv fn line_of(row: u64) -> u64 { if row == 0 { 0 } else { row + 1 } }
 
-priv fn spots_of(n: rubric.Note, t: Table, row: u64) -> Vec<Spot> {
-    let line = t.rows[line_of(row)]
+priv fn spots_of(n: rubric.Note, t: Table, row: u64) -> Vec<Spot> { spots_in(n, t.rows[line_of(row)], row) }
+
+priv fn spots_in(n: rubric.Note, line: rubric.Row, row: u64) -> Vec<Spot> {
     let text = text_of(n, line)
     let out: Vec<Spot> = []
     for cell in cells(text, after_blanks(text, 0)) {
@@ -94,6 +95,19 @@ priv fn spots_of(n: rubric.Note, t: Table, row: u64) -> Vec<Spot> {
         out.push(Spot { row, column: out.len(), from: line.from + from, to: line.from + to, end: line.from + cell.to })
     }
     out
+}
+
+/// Pushes four places for each cell of a line: where it starts, where its words start and end, and where it ends. A line that is not a row of a table has none.
+pub fn cells_at(n: rubric.Note, at: u64, mut out: Vec<u64>) {
+    let line = n.rows(at, at)[0]
+    let style = whole_style(n, line)
+    if style & TABLE == 0 || style & RULE != 0 { return () }
+    let start = line.from + after_blanks(text_of(n, line), 0)
+    if start < line.to && n.text.byte(start) == '|' { start += 1 }
+    for spot in spots_in(n, line, 0) {
+        for place in [start, spot.from, spot.to, spot.end] { out.push(place) }
+        start = spot.end + 1
+    }
 }
 
 /// The cell of a place, or `.None` if it is in the rule.
@@ -313,6 +327,8 @@ priv fn joins_table(n: rubric.Note, at: u64, unit: rubric.Unit, forward: bool) -
     if rows.len() == 1 { return false }
     let (above, below) = (rows[0], rows[rows.len() - 1])
     let has_words = !is_empty(text_of(n, below))
+    // An empty line that goes away can be what keeps the words below it out of the table.
+    if !has_words && below.to < n.text.len() && !is_empty(text_of(n, n.rows(below.to + 1, below.to + 1)[0])) { return table_at(n, above.from) is .Some(_) }
     if is_empty(text_of(n, above)) { return has_words && above.state == ROW }
     has_words && (table_at(n, above.from) is .Some(_) || table_at(n, below.from) is .Some(_))
 }
@@ -325,7 +341,12 @@ pub fn erase_in_cell(mut n: rubric.Note, unit: rubric.Unit, forward: bool) -> Op
         let other = n.step(n.head, unit, forward)
         let own = unit
         for row in n.rows(std.num.min(n.head, other), std.num.max(n.head, other)) { if whole_style(n, row) & TABLE != 0 { own = .Letter } }
-        return if joins_table(n, n.head, own, forward) { .Some(NOTHING) } else { n.erase(own, forward) }
+        if !joins_table(n, n.head, own, forward) { return n.erase(own, forward) }
+        if !forward && is_empty(text_of(n, n.rows(n.head, n.head)[0])) {
+            n.move_by(own, false, false)
+            go_in(mut n, false, false)
+        }
+        return .Some(NOTHING)
     }
     if n.anchor != n.head { return replace_in_cells(mut n, t, n.start(), n.end(), std.bytes.Bytes.new(), .Other) }
     let at = nearest(spot, n.head)
@@ -448,6 +469,15 @@ pub fn in_table(mut n: rubric.Note, what: InTable) -> Option<rubric.Change> {
 }
 
 priv fn remove_table(mut n: rubric.Note, t: Table) -> Option<rubric.Change> { n.replace(t.from, t.to, std.bytes.Bytes.new(), .Other) }
+
+/// Goes to a cell of the line of a place, as when it is clicked. It is `.None` if that line is not a row.
+pub fn to_cell(mut n: rubric.Note, at: u64, column: u64) -> Option<rubric.Change> {
+    let t = table_at(n, at) ?? return .None
+    let spot = spot_at(n, t, at) ?? return .None
+    let g = grid_of(n, t, 0)
+    let last = std.num.max(g.sides.len(), g.rows[spot.row].len()) - 1
+    go_to(mut n, t, mut g, spot.row, std.num.min(column, last))
+}
 
 /// Puts the cursor at the end of the words of a cell. One that is not in the text yet is written.
 priv fn go_to(mut n: rubric.Note, t: Table, mut g: Grid, row: u64, column: u64) -> Option<rubric.Change> {

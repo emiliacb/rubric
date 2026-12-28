@@ -1,6 +1,6 @@
 /** The editor in a page. The browser gives the cursor, the selection and what the keyboard composes; the core has the text, and what is seen is drawn again from it. */
 import { ADD_COLUMN, ADD_ROW, ALL, BELOW, ERASES, LEAVE_DOWN, LEAVE_UP, LETTER, LINE, NEXT, Note, PREVIOUS, REMOVE_COLUMN, REMOVE_ROW, WORD, WROTE } from "./note.js";
-import { boxAt, boxesOf, cellsOf, isRow } from "./cells.js";
+import { boxAt, boxesOf, cellsOf, isLacking, isRow } from "./cells.js";
 import { Cards } from "./cards.js";
 export { Cards };
 import { Options } from "./options.js";
@@ -121,6 +121,8 @@ export class Editor {
   /** The selection whose marks are seen. It waits while the mouse is pressed, so that what is under it does not move. */
   #near = null;
   #pressing = false;
+  /** The last time that the mouse moved over the note. */
+  #over = null;
   #composing = false;
   /** The page as it was before something is composed: its parts, the lines of the ones where that is and what they had, and which lines it can change. */
   #before = null;
@@ -202,11 +204,13 @@ export class Editor {
     on(root, "click", (event) => {
       const link = this.#link;
       this.#link = null;
-      if (!link || event.detail > 1 || this.#linkOf(event)?.from !== link.from) return;
+      if (!link) return this.#clickCell(event);
+      if (event.detail > 1 || this.#linkOf(event)?.from !== link.from) return;
       const peek = event.pointerType === "touch" && this.#peekOf(event);
       if (peek) this.#peek.open({ ...peek, stays: true });
       else this.#onLink(link.text);
     });
+    on(root, "pointermove", (event) => this.#follow(event));
     on(root, "contentvisibilityautostatechange", ({ target, skipped }) => {
       // Chrome says it of every new part, also of the ones that are seen, so then it is measured.
       if (skipped) this.#seen.delete(target);
@@ -431,17 +435,23 @@ export class Editor {
 
   /** The link that the mouse opens: one where the cursor is not, or any with the command key. With alt the cursor goes in it. */
   #linkOf({ target, clientX, clientY, button, altKey, shiftKey, ctrlKey, metaKey }) {
-    if (this.#onLink && !button && target.matches(".rubric-card:not(.rubric-drawn)")) {
+    if (this.#onLink && button <= 0 && target.matches(".rubric-card:not(.rubric-drawn)")) {
       return { from: target, text: target.target };
     }
     // A link always has a style, so it is never a text alone in its line.
-    if (!this.#onLink || button || altKey || shiftKey || !this.#isPart(target)) return null;
+    if (!this.#onLink || button > 0 || altKey || shiftKey || !this.#isPart(target)) return null;
     const byte = this.#byteAt(clientX, clientY);
     const link = byte === null ? null : this.note.linkAt(byte);
     if (!link || (isMac ? metaKey : ctrlKey)) return link;
     const [from, to] = [this.note.anchor, this.note.head].sort((a, b) => a - b);
     const isInside = document.activeElement === this.#root && from <= link.to && to >= link.from;
     return this.#marks || isInside ? null : link;
+  }
+
+  /** Says in the page whether a press opens the link that is under the mouse. */
+  #follow(event) {
+    this.#over = event;
+    this.#root.classList.toggle("rubric-opens", Boolean(this.#linkOf(event)));
   }
 
   /** Whether a node of the page is a part of a line that has a style. */
@@ -490,6 +500,8 @@ export class Editor {
       first += count;
     }
     if (isLost && !this.#composing && !this.#pressing && document.activeElement === this.#root) this.#select();
+    // The cursor can be in the link now, with the mouse still.
+    if (this.#root.classList.contains("rubric-opens")) this.#follow(this.#over);
   }
 
   #bit(name) {
@@ -499,8 +511,9 @@ export class Editor {
   /** The cells of a line of a table, or null if it is not one. The rule has none. */
   #rowOf(index, { style, parts }) {
     if (this.#marks || !(style & this.#bit("table")) || style & this.#bit("rule")) return null;
+    const cells = this.note.cellsOf(index);
     const cursor = this.#near && this.#near[0] === this.#near[1] ? this.#near[0] - this.note.byteOf({ line: index, at: 0 }) : -1;
-    return cellsOf(parts, this.#bit("bar"), cursor);
+    return cells.length ? { parts: cellsOf(parts, cells, cursor), count: cells.length } : null;
   }
 
   #isSeen(part) {
@@ -725,22 +738,27 @@ export class Editor {
     return true;
   }
 
+  #goToCell(box) {
+    const row = box.parentNode;
+    this.#draw(this.note.toCell(this.#lines.indexOf(row), [...row.querySelectorAll(":scope > .rubric-box")].indexOf(box)));
+  }
+
+  /** A press in a cell that its row lacks writes it. What was pressed can be drawn again by now, so it is found by its place. */
+  #clickCell({ clientX, clientY }) {
+    const box = document.elementFromPoint(clientX, clientY)?.closest(".rubric-box");
+    if (box && this.#root.contains(box) && isLacking(box) && this.note.anchor === this.note.head) this.#goToCell(box);
+  }
+
   /** Does what a button of a table says for the cell of a box, and answers the box where the cursor is then. */
   #changeTable(box, what) {
     this.settle();
-    const { note } = this;
-    const row = box.parentNode;
-    const line = this.#lines.indexOf(row);
-    if (line < 0) return null;
-    let at = 0;
-    for (let node = box.previousSibling; node; node = node.previousSibling) at += node.textContent.length;
-    const byte = note.byteOf({ line, at: boxAt(row, at).at });
+    if (!this.#lines.includes(box.parentNode)) return null;
     this.#root.focus({ preventScroll: true });
-    note.select(byte, byte);
-    this.#draw(note.inTable(what));
-    const place = note.placeOf(note.head);
-    const now = this.#lines[place.line];
-    return isRow(now) ? boxAt(now, place.at).box : null;
+    this.#goToCell(box);
+    this.#draw(this.note.inTable(what));
+    const { line, at } = this.note.placeOf(this.note.head);
+    const row = this.#lines[line];
+    return isRow(row) ? boxAt(row, at).box : null;
   }
 
   /** A part that comes into view gets its real height some frames later, and moves what is below. */

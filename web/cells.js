@@ -1,48 +1,34 @@
 /** A row of a table as it is drawn: a box for each cell, with its words, and with the blanks at its sides hidden. */
 
-/** The parts of a row with the number of the cell where each one is, or null between two. A blank just before the cursor is seen, as it is still being written. */
-export function cellsOf(parts, bar, cursor) {
+/** Cuts the parts of a row where its cells do, each one with the number of its cell, or null between two. A blank just before the cursor is seen, as it is still being written. */
+export function cellsOf(parts, cells, cursor) {
   const out = [];
+  let at = 0;
   let cell = 0;
-  let byte = 0;
-  let isFilled = false;
-  let isStart = true;
-  const isBetween = (part) => !part || Boolean(part.style & bar);
-  const pad = (text, style, its = cell) => out.push({ text, size: text.length, style, hides: true, cell: its, isPad: true });
-  for (const [i, part] of parts.entries()) {
-    const isEmpty = isBetween(parts[i - 1]) && isBetween(parts[i + 1]) && !part.text.trim();
-    if (!isBetween(part) && !isEmpty) {
-      out.push({ ...part, cell });
-      byte += part.size;
-      isFilled = true;
-      isStart = false;
-      continue;
-    }
-    for (const text of part.text.match(/\||[^|]+/g)) {
-      if (text === "|") {
-        if (isStart) for (const one of out) one.cell = null;
-        else {
-          if (!out.some((one) => one.cell === cell)) pad("", 0);
-          cell++;
-        }
-        pad(text, part.style, null);
-        isFilled = false;
-        isStart = false;
-      } else if (isFilled && cursor > byte && cursor <= byte + text.length) {
-        const seen = cursor - byte;
-        out.push({ text: text.slice(0, seen), size: seen, style: 0, hides: false, cell });
-        if (seen < text.length) pad(text.slice(seen), part.style);
-      } else if (isFilled) pad(text, part.style);
-      else {
-        pad(text[0], part.style);
-        if (text.length > 1) pad(text.slice(1), part.style);
-      }
-      byte += text.length;
+  const pad = (text, style, its) => out.push({ text, size: text.length, style, hides: true, cell: its, isPad: true });
+  const leave = () => {
+    if (!out.some((one) => one.cell === cell)) pad("", 0, cell);
+    cell++;
+  };
+  for (const { size, ...part } of parts) {
+    const end = at + size;
+    while (at < end) {
+      if (at === cells[cell]?.end) leave();
+      const its = cells[cell];
+      const seen = its && its.from < its.to && cursor <= its.end ? Math.max(cursor, its.to) : its?.to;
+      const to = Math.min(end, [its?.start, its?.from, its?.to, seen, its?.end].find((place) => place > at) ?? end);
+      const isWhole = to - at === size;
+      // Only blanks and bars are cut, which have a byte for each letter.
+      const text = isWhole ? part.text : part.text.slice(at - end + size, to - end + size);
+      if (!its || at < its.start) pad(text, part.style, null);
+      else if (at >= its.from && at < its.to) out.push({ ...part, text, size: to - at, cell });
+      else if (at >= its.to && at < seen) out.push({ text, size: to - at, style: 0, hides: false, cell });
+      else pad(text, part.style, cell);
+      at = to;
     }
   }
-  if (isFilled || cell === 0) return { parts: out, count: cell + 1 };
-  for (const one of out) if (one.cell === cell) one.cell = null;
-  return { parts: out, count: cell };
+  while (cell < cells.length) leave();
+  return out;
 }
 
 /** Puts the parts of a row in its boxes. A row with fewer cells than the first one gets the ones that it has not. */
@@ -64,6 +50,9 @@ export function boxesOf(parts, nodes, count) {
   }
   return [...out];
 }
+
+/** Whether the row has not the cell of a box. */
+export const isLacking = (box) => box.firstChild.nodeName === "BR";
 
 export const isRow = (line) => line.classList.contains("rubric-row");
 

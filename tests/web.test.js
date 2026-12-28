@@ -421,6 +421,18 @@ test("the buttons of a table are seen only near it, and add and remove a row and
   expect(browser.errors).toEqual([]);
 });
 
+test("a cell that a row lacks is written when it is pressed", async () => {
+  await start("| a | b |\n|---|---|\n| c |\n\nend");
+  await pressAt(middle((await cells())[1][1]));
+  expect(await withCursor()).toBe("| a   | b   |\n| --- | --- |\n| c   | ^    |\n\nend");
+  await browser.type("x");
+  await keys("cmd+z", "cmd+z");
+  expect((await both())[0]).toBe("| a | b |\n|---|---|\n| c |\n\nend");
+  await pressAt(middle((await cells())[1][0]));
+  expect(await withCursor()).toContain("\n| c^ |\n");
+  expect(browser.errors).toEqual([]);
+});
+
 test("a table is seen as it is written while all the marks are", async () => {
   await start("| a | b |\n|---|---|\n| c | |");
   await browser.value("editor.marks = true");
@@ -1244,6 +1256,25 @@ test("a link is told when it is pressed", async () => {
   await press(await at("four"));
   expect(await links()).toHaveLength(5);
   expect(await both()).toEqual([text, text]);
+});
+
+test("a link has the pointer only where a press opens it", async () => {
+  await start("x\nand [a link](https://a.b) here");
+  const over = async (modifiers = 0) => {
+    const [x, y] = await place("link", 1);
+    await browser.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, modifiers });
+    return browser.value('getComputedStyle(document.querySelector("#note .rubric-link:not(.rubric-hidden)")).cursor');
+  };
+  expect(await over()).toBe("pointer");
+  await browser.value("editor.select(8, 8)");
+  await browser.value(FRAME);
+  expect(await over()).not.toBe("pointer");
+  expect(await over(4)).toBe("pointer");
+  await browser.value("editor.select(0, 0)");
+  expect(await over()).toBe("pointer");
+  await browser.value("editor.marks = true");
+  await browser.value(FRAME);
+  expect(await over()).not.toBe("pointer");
 });
 
 test("a link that leads to nothing is quieter, and says why under the mouse", async () => {

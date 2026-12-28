@@ -28,7 +28,7 @@ pub(crate) fn pasted<S: HasField>(state: &mut S, content: &ClipboardContent, tx:
         return;
     }
     edit(state, tx, |field, tx| {
-        field.note.insert(content.text());
+        field.lined(|field| field.write(content.text()));
         field.changed(tx);
         true
     });
@@ -75,7 +75,7 @@ fn give<S: HasField>(state: &mut S, pictures: Vec<Given>, tx: &mut Tx) -> bool {
 pub fn write_given<S: HasField>(state: &mut S, number: u64, text: Option<&str>, tx: &mut Tx) {
     let field = state.field_mut();
     let changes = field.note.changes;
-    field.note.settle(number, text.unwrap_or_default());
+    field.lined(|field| field.note.settle(number, text.unwrap_or_default()));
     if field.note.changes == changes {
         return;
     }

@@ -147,7 +147,9 @@ export class Note {
    */
   look(first, count, near) {
     try {
-      const numbers = this.#numbers(first, count, near ? Math.min(...near) : 1, near ? Math.max(...near) : 0);
+      const look = this.#core[this.hasCells ? "rubric_look_in_cells" : "rubric_look"];
+      const numbers = this.#numbers((at, room) => look(this.#id, first, count, near ? Math.min(...near) : 1, near ? Math.max(...near) : 0, at, room));
+      if (!numbers.length) throw new Error("the core lost the note");
       let next = 0;
       return this.lines.slice(first, first + count).map((line) => {
         const [style, size] = numbers.subarray(next, next += 2);
@@ -167,12 +169,27 @@ export class Note {
     }
   }
 
-  #numbers(first, count, from, to) {
+  /** The bytes of a line where each cell of a row starts, where its words start and end, and where it ends. A line that is no row has none. */
+  cellsOf(line) {
+    const start = this.byteOf({ line, at: 0 });
+    try {
+      const numbers = this.#numbers((at, room) => this.#core.rubric_cells(this.#id, start, at, room));
+      return Array.from({ length: numbers.length / 4 }, (_, i) => {
+        const [first, from, to, end] = numbers.subarray(i * 4, i * 4 + 4).map((place) => place - start);
+        return { start: first, from, to, end };
+      });
+    } catch (error) {
+      this.#openAgain(error);
+      return [];
+    }
+  }
+
+  /** Asks for numbers until they fit. */
+  #numbers(ask) {
     let size = 0;
     let room = 1000;
     for (;;) {
-      const bytes = this.#fill(room * 4, (at) => { size = this.#core[this.hasCells ? "rubric_look_in_cells" : "rubric_look"](this.#id, first, count, from, to, at, room) >>> 0; });
-      if (size === LOST) throw new Error("the core lost the note");
+      const bytes = this.#fill(room * 4, (at) => { size = ask(at, room) >>> 0; });
       if (size <= room) return new Uint32Array(bytes.buffer, 0, size);
       room = size;
     }
@@ -297,6 +314,10 @@ export class Note {
   /** Goes to another cell, or changes the rows or the columns. It is null if the cursor is not in a table with its cells drawn. */
   inTable(what) {
     return this.hasCells ? this.#act((core, id, out) => core.rubric_in_table(id, what, out, 5)) : null;
+  }
+  /** Goes to a cell of a row, and writes it if the row has not so many. */
+  toCell(line, column) {
+    return this.#act((core, id, out) => core.rubric_to_cell(id, this.byteOf({ line, at: 0 }), column, out, 5));
   }
   /** Puts the columns of the table of the cursor in line, as a part of the last edit. */
   align() {

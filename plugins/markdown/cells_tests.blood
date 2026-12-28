@@ -80,6 +80,7 @@ test "nothing that is out of the cell is erased" {
         ("|a^b|c|\n|-|-|\n|d|e^f|", ["back"], "| a^   |     |\n| --- | --- |\n|     | f   |"),
         ("|a^b|c|\n|-|-|\n|d|e^f|", ["x"], "| ax^  |     |\n| --- | --- |\n|     | f   |"),
         ("|a|b|\n|-|-|\n|c|d|\n^", ["back"], "| a   | b   |\n| --- | --- |\n| c   | d^   |"),
+        ("|a|b|\n|-|-|\n^\nx", ["back"], "|a|b^|\n|-|-|\n\nx"),
         ("x^\n|a|b|\n|-|-|", ["delete"], "x^\n|a|b|\n|-|-|"),
         ("^\n| | |\n|-|-|\n\nx", ["delete word"], "| ^    |     |\n| --- | --- |\n\nx"),
         ("^\n|a|b|\n|-|-|", ["delete word"], "| ^a   | b   |\n| --- | --- |"),
@@ -138,6 +139,28 @@ test "rows and columns are added and removed" {
         ("x\n|a^|\n|-|", ["remove column"], "x\n^"),
         ("x\n|a^|\n|-|\n\ny", ["remove row"], "x\n^\n\ny"),
     ]) == ""
+}
+
+test "a cell that a row lacks is written when it is clicked" {
+    let cases: [(str, u64, u64, str); 3] = [
+        ("|^a|b|\n|-|-|\n|c|", 13, 1, "| a   | b   |\n| --- | --- |\n| c   | ^    |"),
+        ("|^a|b|\n|-|-|\n|c|", 13, 0, "|a|b|\n|-|-|\n|c^|"),
+        ("|^a|\n|-|\n|c|d|", 0, 1, "|a^|\n|-|\n|c|d|"),
+    ]
+    for (text, line, column, expected) in cases {
+        let n = opened(text)
+        let _ = to_cell(mut n, line, column)
+        assert shown(n) == expected
+    }
+}
+
+test "the core says where the cells of a row are" {
+    let n = opened("x\n^ | a\\|b | |c\n|-|-|-|\n||d|")
+    let places: Vec<u64> = []
+    n.follow(NOTHING, finder())
+    let lines: [u64; 4] = [0, 5, 16, 25]
+    for at in lines { cells_at(n, at, mut places) }
+    assert places == [4, 5, 9, 10, 11, 12, 12, 12, 13, 13, 14, 14, 24, 24, 24, 24, 25, 25, 26, 26]
 }
 
 test "what is between the cells never shows" {
