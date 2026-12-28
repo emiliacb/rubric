@@ -190,9 +190,8 @@ priv fn has_break(text: [u8]) -> bool {
     false
 }
 
-/// Writes only what is another one between `from` and `to`, and selects what was selected. The places of `now` are in `out`.
-priv fn write(mut n: rubric.Note, from: u64, to: u64, out: std.bytes.Bytes, now: Selected) -> Option<rubric.Change> {
-    let is_back = n.head < n.anchor
+/// How many bytes `out` has at its start and at its end that are already there from `from` to `to`.
+priv fn same_ends(n: rubric.Note, from: u64, to: u64, out: std.bytes.Bytes) -> (u64, u64) {
     let size = to - from
     let start: u64 = 0
     while start < size && start < out.len() && n.text.byte(from + start) == out.byte(start) { start += 1 }
@@ -200,6 +199,13 @@ priv fn write(mut n: rubric.Note, from: u64, to: u64, out: std.bytes.Bytes, now:
     let same: u64 = 0
     while same < size - start && same < out.len() - start && n.text.byte(to - same - 1) == out.byte(out.len() - same - 1) { same += 1 }
     while same > 0 && !n.has(to - same) { same -= 1 }
+    (start, same)
+}
+
+/// Writes only what is another one between `from` and `to`, and selects what was selected. The places of `now` are in `out`.
+priv fn write(mut n: rubric.Note, from: u64, to: u64, out: std.bytes.Bytes, now: Selected) -> Option<rubric.Change> {
+    let is_back = n.head < n.anchor
+    let (start, same) = same_ends(n, from, to, out)
     let added = std.bytes.Bytes.new()
     added.push_bytes(out.view_range(start, out.len() - same))
     let change = n.replace(from + start, to - same, added, .Other) ?? return .None
@@ -546,7 +552,7 @@ priv fn add_block(mut n: rubric.Note, style: u32) -> Option<rubric.Change> {
         if !is_empty(text_of(n, above)) { out.push_byte('\n') }
     }
     let at = out.len() + 2
-    out.push_str(if style == TABLE { "|   |   |\n| --- | --- |\n|   |   |" } else { "---" })
+    out.push_str(if style == TABLE { "|     |     |\n| --- | --- |\n|     |     |" } else { "---" })
     if row.to == n.text.len() || !is_empty(text_of(n, n.rows(row.to + 1, row.to + 1)[0])) { out.push_byte('\n') }
     if style == RULE { at = if out.byte(out.len() - 1) == '\n' { out.len() } else { out.len() + 1 } }
     write(mut n, row.from, row.to, out, Selected { from: at, to: at })

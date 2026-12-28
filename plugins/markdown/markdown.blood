@@ -32,10 +32,25 @@ priv const QUOTED: u32 = 8
 priv const ROW: u32 = 16
 priv const SIZE: u32 = 32
 
+/// A place that no text has.
+priv const NEVER: u64 = 1 << 40
+
 /// The highest number that an item can have.
 priv const LAST: u64 = 999_999_999
 
 pub fn finder() -> rubric.Finder { rubric.Finder { next, find, joins, enter } }
+
+/// For who draws the cells of a table: what is between them never shows, and a mark in one shows alone.
+pub fn finder_of_cells() -> rubric.Finder { rubric.Finder { next, find: find_cells, joins: is_in_fence, enter } }
+
+priv fn find_cells(text: str, state: u32, after: str) -> rubric.Found {
+    let found = find(text, state, after)
+    if found.style & TABLE == 0 || found.style & RULE != 0 { return found }
+    for i in 0..found.ranges.len() {
+        if found.ranges[i].style & BAR != 0 { found.ranges[i].near_from = NEVER }
+    }
+    found
+}
 
 pub fn next(line: [u8], state: u32) -> u32 { block(line, state).next }
 
