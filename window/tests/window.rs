@@ -514,6 +514,9 @@ fn an_empty_table_is_written_in_and_its_columns_stay_lined_up() {
     person.write("end");
     assert!(marked(&mut person).ends_with("| z         |\n| end^  |           |\n"), "{}", marked(&mut person));
     person.picture("window-table-written.png");
+    person.press_at(120.0, 68.0, 1);
+    person.write("q");
+    assert!(marked(&mut person).contains("\n| x    | q^ "), "{}", marked(&mut person));
 }
 
 #[test]
