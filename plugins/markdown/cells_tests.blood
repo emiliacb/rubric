@@ -136,8 +136,17 @@ test "rows and columns are added and removed" {
         ("|a^|b|\n|-|-|\n|c|d|", ["remove row"], "| ^c   | d   |\n| --- | --- |"),
         ("|a|b|\n|-|-|\n|c|d^|", ["remove row"], "| a   | ^b   |\n| --- | --- |"),
         ("|a|b^|\n|:-|-|\n|c|d|", ["remove column"], "| ^a   |\n| :-- |\n| c   |"),
+        ("|a^|\n|-:|\n|c|d|", ["remove row"], "| ^c   | d   |\n| --: | --- |"),
         ("x\n|a^|\n|-|", ["remove column"], "x\n^"),
         ("x\n|a^|\n|-|\n\ny", ["remove row"], "x\n^\n\ny"),
+    ]) == ""
+}
+
+test "what is below a table and the codes in it stay as they were written" {
+    assert wrong_cells([
+        ("|a^|b|\n|-|-|\nid", ["x"], "| ax^  | b   |\n| --- | --- |\nid"),
+        ("|a^|b|\n|-|-|\n|`c|d`|e|", ["x"], "| ax^    | b   |\n| ----- | --- |\n| `c|d` | e   |"),
+        ("| `a^ | `b` |\n|-|-|", ["x", "`"], "| `ax`^ | `b` |\n| ---- | --- |"),
     ]) == ""
 }
 

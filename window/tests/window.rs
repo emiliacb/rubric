@@ -1388,3 +1388,38 @@ fn markdown_is_seen_light_and_dark() {
         person.picture(&format!("window-{name}.png"));
     }
 }
+
+#[test]
+fn down_over_a_cell_that_is_missing_goes_to_the_last_one_of_the_row() {
+    let mut person = Person::new("|a|b|c|\n|-|-|-|\n|d|e|\n|f|g|h|");
+    person.window.update(|ui, _| ui.field.note.select(5, 5));
+    person.window.step_frames(2).unwrap();
+    person.key("down");
+    assert_eq!(marked(&mut person), "|a|b|c|\n|-|-|-|\n|d|^e|\n|f|g|h|");
+}
+
+#[test]
+fn a_table_that_does_not_fit_scrolls_with_its_cursor() {
+    let row = |word: &str| format!("|{}", format!(" {word} |").repeat(14));
+    let text = [row("alongword"), row("---"), row("some"), row("other"), String::new(), "end".into()].join("\n");
+    let mut person = Person::new(&text);
+    person.window.step_frames(3).unwrap();
+    person.picture("window-table-wide.png");
+    let at = text.find("some").unwrap();
+    person.window.update(|ui, _| ui.field.note.select(at, at));
+    for _ in 0..13 {
+        person.key("tab");
+    }
+    person.window.step_frames(3).unwrap();
+    person.picture("window-table-slid.png");
+    person.write("x");
+    person.window.step_frames(3).unwrap();
+    // The last column is in the window now, in every row, also the ones that were drawn again.
+    for (y, word) in [(36.0, "alongword |\n| ---"), (68.0, "some"), (100.0, "other")] {
+        person.press_at(740.0, y, 1);
+        person.window.step_frames(2).unwrap();
+        let (text, _, at) = person.note();
+        let line = text[at..].split('\n').next().unwrap();
+        assert!(line.matches('|').count() <= 2, "{word}: {line}");
+    }
+}

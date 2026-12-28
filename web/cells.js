@@ -56,6 +56,28 @@ export const isLacking = (box) => box.firstChild.nodeName === "BR";
 
 export const isRow = (line) => line.classList.contains("rubric-row");
 
+/** The rows of the table of a line. */
+export function rowsOf(line) {
+  const isOfTable = (one) => one?.classList.contains("rubric-table");
+  let first = line;
+  while (isOfTable(first.previousSibling)) first = first.previousSibling;
+  const rows = [];
+  for (let one = first; isOfTable(one); one = one.nextSibling) if (isRow(one)) rows.push(one);
+  return rows;
+}
+
+/** A table that is wider than its place scrolls. The browser cannot scroll some lines as one, so each row does, all with the same columns and at the same place. */
+export function fit(rows, width, left) {
+  for (const row of rows) row.classList.remove("rubric-wide");
+  if (rows[0].getBoundingClientRect().width <= width + 1) return;
+  const columns = [...rows[0].querySelectorAll(":scope > .rubric-box")].map((box) => `${box.getBoundingClientRect().width}px`).join(" ");
+  for (const row of rows) {
+    row.style.setProperty("--columns", columns);
+    row.classList.add("rubric-wide");
+  }
+  for (const row of rows) row.scrollLeft = left;
+}
+
 /** The box of a row that is nearest to a place, where it starts, and that place in its words. */
 export function boxAt(row, at) {
   let from = 0;

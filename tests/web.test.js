@@ -433,6 +433,42 @@ test("a cell that a row lacks is written when it is pressed", async () => {
   expect(browser.errors).toEqual([]);
 });
 
+test("down over a cell that is missing goes to the last one of the row", async () => {
+  await start("|a|b|c|\n|-|-|-|\n|d|e|\n|f|g|h|");
+  await browser.value("editor.select(5, 5)");
+  await browser.value(FRAME);
+  await keys("down");
+  expect(await withCursor()).toMatch(/^\|d\|\^?e\^?\|$/m);
+  expect(await withCursor()).toMatch(/\^/);
+  expect(browser.errors).toEqual([]);
+});
+
+test("a table that does not fit scrolls in its place, all its rows at once, and goes with the cursor", async () => {
+  const row = (word) => `|${` ${word} |`.repeat(12)}`;
+  await start([row("alongword"), row("---"), row("some"), row("other"), "", "end"].join("\n"));
+  const lefts = () => browser.value('[...document.querySelectorAll(".rubric-row")].map((one) => one.scrollLeft)');
+  const isIn = () => browser.value('(() => { const { width } = document.querySelector(".rubric-row").getBoundingClientRect(); const root = document.querySelector("#note"); return width <= root.clientWidth && root.scrollWidth <= root.clientWidth; })()');
+  expect(await isIn()).toBe(true);
+  expect(await lefts()).toEqual([0, 0, 0]);
+  await browser.value(`document.querySelectorAll(".rubric-row")[1].scrollLeft = 90, ${FRAME}`);
+  expect(await lefts()).toEqual([90, 90, 90]);
+  await browser.value(`editor.select(note.text.indexOf("some") + 4, note.text.indexOf("some") + 4)`);
+  await browser.value(FRAME);
+  await browser.type("x");
+  await browser.value(FRAME);
+  const [left, ...others] = await lefts();
+  expect(others).toEqual([left, left]);
+  for (let i = 0; i < 11; i++) await browser.key("Tab");
+  await browser.type("y");
+  await browser.value(FRAME);
+  expect((await lefts())[0]).toBeGreaterThan(200);
+  expect(new Set(await lefts()).size).toBe(1);
+  const sides = await browser.value('(() => { const row = document.querySelectorAll(".rubric-row")[1].getBoundingClientRect(); const { left, right } = getSelection().getRangeAt(0).getBoundingClientRect(); return [left - row.left, row.right - right]; })()');
+  expect(Math.min(...sides)).toBeGreaterThan(0);
+  expect(await isIn()).toBe(true);
+  expect(browser.errors).toEqual([]);
+});
+
 test("a table is seen as it is written while all the marks are", async () => {
   await start("| a | b |\n|---|---|\n| c | |");
   await browser.value("editor.marks = true");

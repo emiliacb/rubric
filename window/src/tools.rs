@@ -16,8 +16,7 @@ pub(crate) type Over = (u64, usize);
 pub(crate) fn over(field: &Field) -> Option<(usize, Over)> {
     let over = field.tools.cell.filter(|_| !field.shows_marks)?;
     let line = field.note.lines.iter().position(|line| line.id == over.0)?;
-    let first = (0..line).rev().take_while(|&line| field.is_rule(line) || !field.cells(line).is_empty()).last();
-    Some((first.unwrap_or(line), over))
+    Some((field.rows_of(line).start, over))
 }
 
 #[derive(Default)]

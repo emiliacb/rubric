@@ -1,4 +1,5 @@
 /** The buttons that add and remove the rows and the columns of a table. They are seen beside the cell under the mouse, or the one that was touched. */
+import { rowsOf } from "./cells.js";
 import { dressAs } from "./float.js";
 
 /** How far from its table the mouse can go to get to them. */
@@ -58,14 +59,9 @@ export class TableTools {
 
   /** The sides of the table of the cell. */
   #edges() {
-    const row = this.#box.parentNode;
-    let [first, last] = [row, row];
-    const isOfTable = (line) => line?.classList.contains("rubric-table");
-    while (isOfTable(first.previousSibling)) first = first.previousSibling;
-    while (isOfTable(last.nextSibling)) last = last.nextSibling;
-    if (!last.classList.contains("rubric-row")) last = last.previousSibling;
-    const { left, right, top } = first.getBoundingClientRect();
-    return { left, right, top, bottom: last.getBoundingClientRect().bottom };
+    const rows = rowsOf(this.#box.parentNode);
+    const { left, right, top } = rows[0].getBoundingClientRect();
+    return { left, right, top, bottom: rows.at(-1).getBoundingClientRect().bottom };
   }
 
   #show(box) {
