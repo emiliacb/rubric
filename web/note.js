@@ -120,11 +120,13 @@ export class Note {
     const lastRow = this.cellsOf(last).length ? last : first;
     const [head, tail] = [this.cellsOf(first), this.cellsOf(lastRow)];
     if (!head.length || !tail.length) return null;
+    // An empty cell has no words, so any place in it has all of them.
+    const [start, end] = [head[0], tail.at(-1)];
     return {
       from: this.byteOf({ line: first, at: 0 }),
       to: this.byteOf({ line: last, at: this.lines[last].text.length }),
-      open: this.byteOf({ line: first, at: 0 }) + head[0].from,
-      close: this.byteOf({ line: lastRow, at: 0 }) + tail.at(-1).to,
+      open: this.byteOf({ line: first, at: 0 }) + (start.from < start.to ? start.from : start.end),
+      close: this.byteOf({ line: lastRow, at: 0 }) + (end.from < end.to ? end.to : end.start),
       isOneCell: first === lastRow && head.length === 1,
     };
   }
