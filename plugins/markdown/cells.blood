@@ -320,10 +320,12 @@ priv fn joins_table(n: rubric.Note, at: u64, unit: rubric.Unit, forward: bool) -
 /// Erases as elsewhere, but nothing that is out of the cell of the cursor.
 pub fn erase_in_cell(mut n: rubric.Note, unit: rubric.Unit, forward: bool) -> Option<rubric.Change> {
     let .Some((t, spot)) = here(n) else {
-        if n.anchor == n.head && joins_table(n, n.head, unit, forward) { return .Some(NOTHING) }
-        let change = n.erase(unit, forward)
-        go_in(mut n, false, false)
-        return change
+        if n.anchor != n.head { return n.erase(unit, forward) }
+        // A word goes over a line break, and would take the bars of a table with it, or all of one that is empty.
+        let other = n.step(n.head, unit, forward)
+        let own = unit
+        for row in n.rows(std.num.min(n.head, other), std.num.max(n.head, other)) { if whole_style(n, row) & TABLE != 0 { own = .Letter } }
+        return if joins_table(n, n.head, own, forward) { .Some(NOTHING) } else { n.erase(own, forward) }
     }
     if n.anchor != n.head { return replace_in_cells(mut n, t, n.start(), n.end(), std.bytes.Bytes.new(), .Other) }
     let at = nearest(spot, n.head)
