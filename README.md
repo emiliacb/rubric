@@ -18,7 +18,7 @@ A plugin is an address and a manifest in JSON, so it can be in any language and 
 
 Only `markdown` is compiled with the editor, as a part of its own that the core does not name, because it is asked at each key and the marks have to hide with no wait. It gets a line and answers what has a style and what hides. The core passes its tests without its folder.
 
-What Markdown does not do: emphasis over several lines, a heading underlined with `---`, code by its indentation, and HTML. A table is seen in columns while the cursor is out of it. The columns start all at the left, whatever `:-:` says, and a cell needs a blank at least. A mark that shows makes its own line longer, so a line that was full can fold once more.
+What Markdown does not do: emphasis over several lines, a heading underlined with `---`, code by its indentation, and HTML. The columns of a table start all at the left, whatever `:-:` says. In a window a table is seen in columns only while the cursor is out of it, and a cell needs a blank at least. A mark that shows makes its own line longer, so a line that was full can fold once more.
 
 ## Use it
 
@@ -57,6 +57,8 @@ A press on a link calls `onLink` with its address as it is written, or with the 
 `editor.addPlugin(manifest)` adds [a plugin](docs/plugins.md) at any time, or throws why it cannot.
 
 For a field as the one of a message: `onEnter` answers whether the program took the key, when it is pressed alone and nothing is being composed, `hint` is seen while there is no text, and `editor.open("")` puts another text, with nothing to undo. With `height: auto; max-height: 8lh` it grows from one line up to there, and then scrolls. While a list of options is seen, Enter is of the list. To compile `rubric.wasm` only once, give the same `WebAssembly.Module` to every field.
+
+In a page a table is always seen with its cells, and the cursor goes inside of them. Tab and Shift+Tab go to the next cell and to the one before, Enter to the one below, and Tab in the last cell or Enter in the last row adds a row. The arrows leave the table by its edges, and write a line there if the note has none. Near the table there are buttons to add and remove a row and a column. Each write puts the columns in line with spaces, as a part of the same step to undo, and a `|` that is written in a cell is escaped. A table that is only read keeps its bytes.
 
 Enter goes on with a list or a quote, and ends it in an item without words. Shift+Enter only breaks the line.
 
