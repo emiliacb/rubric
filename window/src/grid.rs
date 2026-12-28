@@ -134,16 +134,17 @@ pub(crate) fn go_to_row<S: HasField>(field: &Field, down: bool, extend: bool, tx
             } else if !extend {
                 field.in_table(if down { InTable::LeaveDown } else { InTable::LeaveUp });
             } else {
-                // What is selected goes on out of the table, and so takes it whole.
+                // What is selected goes on out of the table.
                 let rows = field.rows_of(line);
-                let out = if down {
-                    (rows.end < field.note.lines.len()).then(|| field.note.byte_of(rows.end, 0))
+                let end = |line: usize| field.note.byte_of(line, field.note.lines[line].text.len());
+                let head = if !down {
+                    rows.start.checked_sub(1).map_or(0, end)
+                } else if rows.end < field.note.lines.len() {
+                    field.note.byte_of(rows.end, 0)
                 } else {
-                    rows.start.checked_sub(1).map(|line| field.note.byte_of(line, field.note.lines[line].text.len()))
+                    end(rows.end - 1)
                 };
-                if let Some(head) = out {
-                    field.note.select(field.note.anchor, head);
-                }
+                field.note.select(field.note.anchor, head);
             }
             field.changed(tx);
             field.column = Some(x);
