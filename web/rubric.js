@@ -3,7 +3,9 @@ import { ADD_COLUMN, ADD_ROW, ALL, BELOW, ERASES, LEAVE_DOWN, LEAVE_UP, LETTER, 
 import { boxAt, boxesOf, cellsOf, fit, isLacking, isRow, rowsOf } from "./cells.js";
 import { Cards } from "./cards.js";
 export { Cards };
+export { createChanges } from "./changes.js";
 import { Options } from "./options.js";
+import { check, drawPart } from "./parts.js";
 import { Peek } from "./peek.js";
 import { TableTools } from "./tools.js";
 
@@ -14,22 +16,6 @@ function drawLine({ text }) {
   const line = document.createElement("div");
   line.append(text || document.createElement("br"));
   return line;
-}
-
-/** The checker of the browser would underline what is code or a mark, also while it hides. */
-function check(element, isWords) {
-  if (isWords) element.removeAttribute("spellcheck");
-  else element.spellcheck = false;
-}
-
-function drawPart({ text, style, isPad }, names, isWords) {
-  if (!style) return document.createTextNode(text);
-  const part = document.createElement("span");
-  part.className = names(style);
-  part.classList.toggle("rubric-pad", Boolean(isPad));
-  check(part, isWords(style));
-  part.append(text);
-  return part;
 }
 
 /** Its place is kept before it arrives. If nobody says its size, it is one of 16 by 9 where the picture fits whole. */
