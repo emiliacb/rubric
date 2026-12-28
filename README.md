@@ -46,7 +46,7 @@ editor.now; // ["bold", "bullet"], what all that is selected has
 editor.close();
 ```
 
-While the mouse is over a block of code whose marks are hidden, a button at its top right copies only the code, in a page and in a window.
+While the mouse is over a block of code, or the cursor is in it, a button at its top right copies only the code, and Tab goes to it. It is not there if the marks are always seen.
 
 A press on a link calls `onLink` with its address as it is written, or with the page of a `[[page]]`. It opens nothing alone. If the cursor is in the link, or its marks are always seen, a press puts the cursor there, and cmd+click calls `onLink`; alt+click always puts the cursor in it. The arrows do too. To select with the mouse, start beside the link or hold alt.
 

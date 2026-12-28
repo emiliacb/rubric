@@ -162,7 +162,7 @@ export class Editor {
       does: (box, what) => this.#changeTable(box, { addRow: ADD_ROW, addColumn: ADD_COLUMN, removeRow: REMOVE_ROW, removeColumn: REMOVE_COLUMN }[what]),
       signal: this.#stop.signal,
     });
-    this.#code = new CodeCopy(root, note, { lines: () => this.#lines, hasMarks: () => this.#marks, signal: this.#stop.signal });
+    this.#code = new CodeCopy(root, note, { lines: () => this.#lines, hasMarks: () => this.#marks, cursor: () => this.#pressing ? -1 : note.placeOf(note.head).line, signal: this.#stop.signal });
     root.classList.add("rubric");
     root.contentEditable = "true";
     root.role = "textbox";
@@ -175,10 +175,16 @@ export class Editor {
       if (this.#composing) return;
       this.#take();
       this.#dress();
-      if (!this.#pressing) this.#enter();
+      if (!this.#pressing) {
+        this.#enter();
+        this.#code.look();
+      }
       this.#options.look(false);
     });
-    on(root, "focus", () => this.#dress());
+    on(root, "focus", () => {
+      this.#dress();
+      if (!this.#pressing) this.#code.look();
+    });
     on(root, "blur", () => this.#dress());
     on(root, "pointerdown", () => {
       this.#pressing = true;
@@ -186,8 +192,10 @@ export class Editor {
     });
     for (const type of ["pointerup", "pointercancel"]) {
       on(document, type, () => {
+        const wasPressing = this.#pressing;
         this.#pressing = false;
         this.#dress();
+        if (wasPressing) this.#code.look();
       });
     }
     on(root, "mousedown", (event) => {
@@ -272,10 +280,10 @@ export class Editor {
     if (this.#composing) this.#restore();
     this.note.open(text);
     this.#options.close();
-    this.#code.hide();
     this.#drawAll();
     if (document.activeElement === this.#root) this.#show();
     else this.#dress();
+    this.#code.look();
   }
 
   get hint() {
@@ -295,8 +303,8 @@ export class Editor {
     this.settle();
     this.#marks = marks;
     this.note.hasCells = !marks;
-    this.#code.hide();
     this.#dress();
+    this.#code.look();
   }
 
   /** The addresses of the links that lead to nothing, each with what is said of it under the mouse. */

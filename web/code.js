@@ -1,4 +1,4 @@
-/** The button that copies a block of code, seen while the mouse is over the block. */
+/** The button that copies a block of code, seen while the mouse is over the block or the cursor is in it. */
 import { dressAs } from "./float.js";
 
 /** How long the button says that it copied. */
@@ -13,6 +13,7 @@ export class CodeCopy {
   #note;
   #lines;
   #hasMarks;
+  #cursor;
   #button = document.createElement("button");
   /** The first line of the code that the button is for. */
   #first = null;
@@ -20,41 +21,56 @@ export class CodeCopy {
   #copied = null;
   #timer;
 
-  /** `lines` answers the lines of the page, and `hasMarks` whether the marks are always seen. */
-  constructor(root, note, { lines, hasMarks, signal }) {
+  /** `lines` answers the lines of the page, `hasMarks` whether the marks are always seen, and `cursor` the line of the cursor, or -1 while the mouse selects. */
+  constructor(root, note, { lines, hasMarks, cursor, signal }) {
     this.#root = root;
     this.#note = note;
     this.#lines = lines;
     this.#hasMarks = hasMarks;
+    this.#cursor = cursor;
     this.#button.type = "button";
-    this.#button.tabIndex = -1;
     this.#button.className = "rubric-copy-code";
     this.#button.popover = "manual";
     const on = (target, type, does, options) => target.addEventListener(type, does, { signal, ...options });
     on(this.#button, "mousedown", (event) => event.preventDefault()); // the note keeps the keys
     on(this.#button, "click", () => this.#copy());
     for (const type of ["pointermove", "pointerdown"]) on(document, type, (event) => this.#follow(event));
-    on(root, "keydown", () => this.hide());
-    on(document, "scroll", () => this.hide(), { capture: true });
-    on(window, "resize", () => this.hide());
+    on(root, "keydown", ({ key }) => { if (key !== "Tab") this.#hide(); }); // Tab goes to the button
+    for (const target of [root, this.#button]) {
+      on(target, "blur", ({ relatedTarget }) => { if (relatedTarget !== root && relatedTarget !== this.#button) this.#hide(); });
+    }
+    on(document, "scroll", () => this.look(), { capture: true });
+    on(window, "resize", () => this.look()); // as the keys of a phone do when they come in
     signal.addEventListener("abort", () => {
       clearTimeout(this.#timer);
       this.#button.remove();
     });
   }
 
-  hide() {
+  /** Puts it where the code of the cursor is now, while the note has the keys. */
+  look() {
+    const { activeElement } = document;
+    this.#showAt(activeElement === this.#button ? this.#lines().indexOf(this.#first) : activeElement === this.#root ? this.#cursor() : -1);
+  }
+
+  #hide() {
     if (this.#button.matches(":popover-open")) this.#button.hidePopover();
   }
 
   #follow({ target, buttons, type }) {
     if (this.#button.contains(target)) return;
-    if (buttons && type === "pointermove") return this.hide(); // something is being selected
+    if (buttons && type === "pointermove") return this.#hide(); // something is being selected
     const line = target.closest?.(".rubric-fence");
-    const index = line && !this.#hasMarks() ? this.#lines().indexOf(line) : -1;
-    if (index < 0) return this.hide();
+    const index = line ? this.#lines().indexOf(line) : -1;
+    if (index < 0) this.look();
+    else this.#showAt(index);
+  }
+
+  /** Shows it for the code of a line, if it is of one. */
+  #showAt(index) {
+    if (index < 0 || this.#hasMarks() || !this.#isCode(index)) return this.#hide();
     const first = this.#startOf(index);
-    if (first === null || !this.#codeFrom(first).trim()) return this.hide();
+    if (first === null || !this.#codeFrom(first).trim()) return this.#hide();
     this.#show(this.#lines()[first]);
   }
 
@@ -65,7 +81,7 @@ export class CodeCopy {
     const { top, right, height } = first.getBoundingClientRect();
     const side = Math.min(height, parseFloat(getComputedStyle(first).lineHeight) || height);
     const under = document.elementFromPoint(right - side / 2, top + side / 2);
-    if (!this.#button.contains(under) && !first.contains(under)) return this.hide(); // the first line is scrolled away, or covered
+    if (!this.#button.contains(under) && !first.contains(under)) return this.#hide(); // the first line is scrolled away, or covered
     dressAs(this.#root, this.#button);
     this.#button.style.setProperty("--rubric-text", getComputedStyle(this.#root).color);
     Object.assign(this.#button.style, { left: `${right - side}px`, top: `${top}px`, width: `${side}px`, height: `${side}px` });
@@ -121,7 +137,13 @@ export class CodeCopy {
     return Boolean(last) && this.#has("mark", last.style) && /^[> ]*[`~]/.test(last.text);
   }
 
-  /** The first line of the block of a line of code. Two blocks can follow each other, so the fences before say which one starts it. */
+  /** How many quotes a fence is in. */
+  #depthOf(fence) {
+    const text = this.#look(fence).parts.map((part) => part.text).join("");
+    return text.split(/[`~]/)[0].split(">").length - 1;
+  }
+
+  /** The first line of the block of a line of code. Two blocks can follow each other, so the fences before say which one starts it, and a block that is not closed ends with its quote. */
   #startOf(index) {
     let from = index;
     while (from > 0 && this.#isCode(from - 1)) from--;
@@ -129,7 +151,7 @@ export class CodeCopy {
     let isOpen = false;
     for (let line = from; line <= index; line++) {
       if (!this.#isFence(line)) continue;
-      isOpen = !isOpen;
+      isOpen = !isOpen || this.#depthOf(line) !== this.#depthOf(first);
       if (isOpen) first = line;
     }
     return first;

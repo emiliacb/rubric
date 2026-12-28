@@ -1541,18 +1541,21 @@ test("a style without a selection is for what is written next, also if it is com
   expect(browser.errors).toEqual([]);
 });
 
+const copyButton = () => browser.value(`(() => {
+  const button = document.querySelector(".rubric-copy-code:popover-open");
+  if (!button) return null;
+  const { left, top, width, height } = button.getBoundingClientRect();
+  return { at: [left + width / 2, top + height / 2], says: button.ariaLabel, gap: document.querySelector("#note > div").getBoundingClientRect().right - left - width };
+})()`);
+const lineTop = (line) => browser.value(`document.querySelectorAll("#note > div > div")[${line}].getBoundingClientRect().top`);
+
 test("a code is copied with the button that the mouse shows", async () => {
   const text = "one\n```js\n  a();\n\n~~~\n```\n```\nb\n```\n> ```\n> c\n\n- ```\n    d\n  e\n  ```\n```\n\n```";
   await start(text);
   await browser.value("note.select(1, 1), document.querySelector('#note').blur(), document.querySelector('#note').focus()");
   await browser.value(FRAME);
   const before = await note();
-  const button = () => browser.value(`(() => {
-    const button = document.querySelector(".rubric-copy-code:popover-open");
-    if (!button) return null;
-    const { left, top, width, height } = button.getBoundingClientRect();
-    return { at: [left + width / 2, top + height / 2], says: button.ariaLabel, gap: document.querySelector("#note > div").getBoundingClientRect().right - left - width };
-  })()`);
+  const button = copyButton;
   const over = async (line) => {
     const y = await browser.value(`(() => { const { top, height } = document.querySelectorAll("#note > div > div")[${line}].getBoundingClientRect(); return top + height / 2; })()`);
     await browser.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 400, y });
@@ -1574,6 +1577,72 @@ test("a code is copied with the button that the mouse shows", async () => {
   await browser.value("editor.marks = true");
   expect(await over(2)).toBe(null);
   expect(browser.errors).toEqual([]);
+});
+
+test("the button of a code can be reached with the keys", async () => {
+  await start("one\n```\na\n```\ntwo");
+  expect(await copyButton()).toBe(null);
+  for (const line of ["```", "a"]) {
+    await browser.key("down");
+    await browser.value(FRAME);
+    expect({ line, isSeen: Boolean(await copyButton()) }).toEqual({ line, isSeen: true });
+  }
+  await browser.key("tab");
+  expect(await browser.value("document.activeElement.className")).toBe("rubric-copy-code");
+  await browser.key("enter");
+  expect(await browser.value("navigator.clipboard.readText()")).toBe("a");
+  expect((await copyButton()).says).toBe("Copied");
+  await browser.key("shift+tab");
+  expect(await browser.value("document.activeElement.id")).toBe("note");
+  await browser.type("b");
+  await browser.value(FRAME);
+  expect((await note()).text).toBe("one\n```\nba\n```\ntwo");
+  expect(await copyButton()).not.toBe(null);
+  for (let i = 0; i < 2; i++) await browser.key("down");
+  await browser.value(FRAME);
+  expect(await copyButton()).toBe(null);
+  expect(browser.errors).toEqual([]);
+});
+
+test("the button of a code stays after a touch when the keys of a phone come in", async () => {
+  const size = (height) => browser.cdp("Emulation.setDeviceMetricsOverride", { width: 390, height, deviceScaleFactor: 1, mobile: true });
+  try {
+    await size(800);
+    await start("one" + "\n".repeat(16) + "```\na\n```" + "\ntwo".repeat(60));
+    await browser.value("document.activeElement.blur()");
+    const y = await lineTop(17) + 10;
+    await browser.cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 60, y }] });
+    await browser.cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await browser.value(FRAME);
+    expect(await browser.value("document.activeElement.id")).toBe("note");
+    expect(await copyButton()).not.toBe(null);
+    await size(400);
+    await browser.value('document.querySelector("#note").scrollTop = 200');
+    await browser.value(FRAME);
+    const shown = await copyButton();
+    expect(shown).not.toBe(null);
+    const top = await lineTop(16);
+    expect(shown.at[1]).toBeGreaterThan(top);
+    expect(shown.at[1]).toBeLessThan(top + 27);
+    await browser.value("document.activeElement.blur()");
+    expect(await copyButton()).toBe(null);
+  } finally {
+    await browser.cdp("Emulation.clearDeviceMetricsOverride");
+  }
+  expect(browser.errors).toEqual([]);
+});
+
+test("a code that is not closed ends with its quote, and the next one is copied alone", async () => {
+  const text = "> ~~~\n> a\n~~~\nb\n~~~";
+  await start(text);
+  const starts = text.split("\n").map((_, line, all) => all.slice(0, line).join("\n").length + Math.min(line, 1));
+  for (const [line, code] of [[1, "a"], [2, "b"], [3, "b"], [4, "b"]]) {
+    await browser.value(`note.select(${starts[line]}, ${starts[line]}), document.querySelector("#note").blur(), document.querySelector("#note").focus()`);
+    await browser.value(FRAME);
+    const { at } = await copyButton();
+    for (const type of ["mousePressed", "mouseReleased"]) await mouse(type, at);
+    expect({ line, code: await browser.value("navigator.clipboard.readText()") }).toEqual({ line, code });
+  }
 });
 
 test("the program can take a key before the note", async () => {
