@@ -70,7 +70,8 @@ export function rowsOf(line) {
 export function fit(rows, width, left) {
   for (const row of rows) row.classList.remove("rubric-wide");
   if (rows[0].getBoundingClientRect().width <= width + 1) return;
-  const columns = [...rows[0].querySelectorAll(":scope > .rubric-box")].map((box) => `${box.getBoundingClientRect().width}px`).join(" ");
+  // With room for a border that two cells do not share now, so that no word folds.
+  const columns = [...rows[0].querySelectorAll(":scope > .rubric-box")].map((box) => `${box.getBoundingClientRect().width + 1}px`).join(" ");
   for (const row of rows) {
     row.style.setProperty("--columns", columns);
     row.classList.add("rubric-wide");
