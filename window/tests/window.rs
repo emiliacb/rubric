@@ -1158,7 +1158,7 @@ fn a_link_has_a_hand_and_a_line_while_the_mouse_is_over_it() {
     assert_eq!(rest(66.0, 60.0), Cursor::Pointer);
     assert_ne!(rest(300.0, 60.0), Cursor::Pointer);
     assert_eq!(rest(36.0, 87.0), Cursor::Pointer);
-    person.window.state_mut().field.missing.insert("a page".into());
+    person.window.update(|ui, _| { ui.field.missing.insert("a page".into()); });
     person.picture("window-link.png");
     // With the cursor in it a press does not open it.
     person.window.state_mut().field.note.select(35, 35);
@@ -1180,10 +1180,10 @@ fn a_code_is_copied_with_the_button_that_the_mouse_shows() {
         person.window.step_frames(2).unwrap();
         let (x, y) = find(&mut person, first).unwrap_or_else(|| panic!("no button for {over}"));
         assert!(x > 740.0, "{x}");
-        let runtime = person.window.runtime_mut();
-        runtime.pointer_down(x, y);
-        runtime.pointer_up(x, y);
-        assert_eq!(runtime.take_copy_request().as_deref(), Some(code));
+        person.press_at(x, y, 1);
+        person.window.update(|_, tx| tx.read_clipboard(|ui: &mut Ui, content, _| ui.sent.push(content.text().into())));
+        person.window.step_frames(2).unwrap();
+        assert_eq!(person.window.state_mut().sent.last().map(String::as_str), Some(code));
     }
     person.picture("window-code.png");
     let says = |person: &mut Person| person.window.runtime_mut().accessibility_json().to_string().contains("Copied");

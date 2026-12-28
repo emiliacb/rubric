@@ -1,7 +1,7 @@
 //! The button that copies a block of code, seen while the mouse is over the block.
 use std::time::{Duration, SystemTime};
 
-use rune::{Cursor, Cx, El, Icon, Tx};
+use rune::{Cursor, Cx, El, Icon, Transition, Tx};
 
 use crate::field::{Field, HasField};
 use crate::style::{Colors, movement};
@@ -39,7 +39,7 @@ impl Field {
 
     /// Whether a line of code is one that starts or ends a block. One inside of a block with other fences has no mark.
     fn is_fence(&self, line: usize) -> bool {
-        self.code_parts(line).last().is_some_and(|(text, is_mark)| *is_mark && text.starts_with(['`', '~']))
+        self.code_parts(line).last().is_some_and(|(text, is_mark)| *is_mark && text.trim_start_matches(['>', ' ']).starts_with(['`', '~']))
     }
 
     /// Two blocks can follow each other, so the fences before it say whether it starts one.
@@ -91,7 +91,7 @@ pub(crate) fn draw<S: HasField>(field: &Field, button: &Button, height: f32, col
     let (icon, label) = if button.is_done { (&CHECK, "Copied") } else { (&COPY, "Copy") };
     let press = movement(theme.time_press);
     let place = rune::row().key(format!("copy {id}")).role("button").label(label).size(height, height).pin(None, Some(0.0), Some(0.0), None).items_center().justify_center().radius(6.0);
-    let place = place.hover_group().hover(colors.fill).cursor(Cursor::Pointer).preserve_focus_on_press(true).press_scale(0.97).press_motion(press, press);
+    let place = place.hover_group().hover(colors.fill).cursor(Cursor::Pointer).preserve_focus_on_press(true).press_scale(0.97).press_motion(press, press).transition(Transition::none());
     place.on_press(move |state: &mut S, tx: &mut Tx| {
         let field = state.field_mut();
         let Some(line) = field.note.lines.iter().position(|line| line.id == id) else { return };

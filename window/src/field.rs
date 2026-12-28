@@ -860,13 +860,14 @@ fn line<S: HasField>(state: &S, index: usize, places: &Places, colors: &Colors) 
         let is_alone = |other: Option<usize>| other.filter(|&other| other < note.lines.len()).is_none_or(|other| field.style_of(&note.look(other, None), colors).fill.is_none());
         let (top, bottom) = (if is_alone(index.checked_sub(1)) { 6.0 } else { 0.0 }, if is_alone(Some(index + 1)) { 6.0 } else { 0.0 });
         line = line.fill(fill).corners([top, top, bottom, bottom]).px(theme.size * 0.8);
-        line = code::watch::<S>(line, note.lines[index].id);
-        if let Some(button) = places.copy.as_ref().filter(|button| button.line == index) {
-            line = line.child(code::draw::<S>(field, button, height, colors));
-        }
     }
     if whole.has_bar {
         line = line.border_sides([0.0, 0.0, 0.0, 3.0], colors.line).px(theme.size * 0.8 + 3.0);
+    }
+    if whole.fill.is_some() {
+        // Beside the text: one inside of it would make the line higher.
+        let button = places.copy.as_ref().filter(|button| button.line == index).map(|button| code::draw::<S>(field, button, height, colors));
+        line = code::watch::<S>(rune::col().w_full().child(line).children(button), note.lines[index].id);
     }
     if whole.is_rule && is_blank {
         let across = rune::el().h(1.0).fill(colors.line).pin(Some(0.0), Some(height / 2.0), Some(0.0), None);
