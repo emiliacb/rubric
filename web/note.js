@@ -3,6 +3,8 @@ const DONE = 1;
 const LOST = 0;
 const HIDDEN = 1 << 31;
 export const LETTER = 0, WORD = 1, LINE = 2, ALL = 3;
+/** What `inTable` does, as `rubric_in_table` has it. */
+export const NEXT = 0, PREVIOUS = 1, BELOW = 2, LEAVE_DOWN = 3, LEAVE_UP = 4, ADD_ROW = 5, ADD_COLUMN = 6, REMOVE_ROW = 7, REMOVE_COLUMN = 8;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
@@ -58,6 +60,8 @@ export class Note {
   head = 0;
   /** The names of the styles, from the lowest bit on. */
   styles = [];
+  /** Whether the tables are drawn with their cells, so that a key stays in the one of the cursor. */
+  hasCells = false;
 
   /** @param {WebAssembly.Module} module */
   constructor(module, text) {
@@ -167,7 +171,7 @@ export class Note {
     let size = 0;
     let room = 1000;
     for (;;) {
-      const bytes = this.#fill(room * 4, (at) => { size = this.#core.rubric_look(this.#id, first, count, from, to, at, room) >>> 0; });
+      const bytes = this.#fill(room * 4, (at) => { size = this.#core[this.hasCells ? "rubric_look_in_cells" : "rubric_look"](this.#id, first, count, from, to, at, room) >>> 0; });
       if (size === LOST) throw new Error("the core lost the note");
       if (size <= room) return new Uint32Array(bytes.buffer, 0, size);
       room = size;
@@ -285,10 +289,18 @@ export class Note {
   }
 
   insert(text) {
-    return this.#act((core, id, out) => this.#with(text.toWellFormed(), (at, size) => core.rubric_insert(id, at, size, out, 5)));
+    return this.#act((core, id, out) => this.#with(text.toWellFormed(), (at, size) => core[this.hasCells ? "rubric_insert_in_cell" : "rubric_insert"](id, at, size, out, 5)));
   }
   enter() {
-    return this.#act((core, id, out) => core.rubric_enter(id, out, 5));
+    return this.inTable(BELOW) ?? this.#act((core, id, out) => core.rubric_enter(id, out, 5));
+  }
+  /** Goes to another cell, or changes the rows or the columns. It is null if the cursor is not in a table with its cells drawn. */
+  inTable(what) {
+    return this.hasCells ? this.#act((core, id, out) => core.rubric_in_table(id, what, out, 5)) : null;
+  }
+  /** Puts the columns of the table of the cursor in line, as a part of the last edit. */
+  align() {
+    return this.hasCells ? this.#act((core, id, out) => core.rubric_align(id, out, 5)) : null;
   }
   replace(from, to, text) {
     return this.#act((core, id, out) => this.#with(text.toWellFormed(), (at, size) => core.rubric_replace(id, from, to, at, size, out, 5)));
@@ -337,10 +349,10 @@ export class Note {
     return this.#act((core, id, out) => core.rubric_select(id, anchor, head, out, 5));
   }
   move(unit, forward, extend) {
-    return this.#act((core, id, out) => core.rubric_move(id, unit, forward, extend, out, 5));
+    return this.#act((core, id, out) => core[this.hasCells ? "rubric_move_in_table" : "rubric_move"](id, unit, forward, extend, out, 5));
   }
   erase(unit, forward) {
-    return this.#act((core, id, out) => core.rubric_erase(id, unit, forward, out, 5));
+    return this.#act((core, id, out) => core[this.hasCells ? "rubric_erase_in_cell" : "rubric_erase"](id, unit, forward, out, 5));
   }
   undo() {
     return this.#act((core, id, out) => core.rubric_undo(id, out, 5));
