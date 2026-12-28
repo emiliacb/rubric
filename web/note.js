@@ -9,7 +9,7 @@ export const NEXT = 0, PREVIOUS = 1, BELOW = 2, LEAVE_DOWN = 3, LEAVE_UP = 4, AD
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
-function sizeOf(text) {
+export function sizeOf(text) {
   let size = text.length;
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
