@@ -449,6 +449,8 @@ test("a table that does not fit scrolls in its place, all its rows at once, and 
   const lefts = () => browser.value('[...document.querySelectorAll(".rubric-row")].map((one) => one.scrollLeft)');
   const isIn = () => browser.value('(() => { const { width } = document.querySelector(".rubric-row").getBoundingClientRect(); const root = document.querySelector("#note"); return width <= root.clientWidth && root.scrollWidth <= root.clientWidth; })()');
   expect(await isIn()).toBe(true);
+  expect(await browser.value('new Set([...document.querySelectorAll(".rubric-row")].map((one) => one.offsetHeight)).size')).toBeLessThanOrEqual(2);
+  expect(await browser.value('document.querySelector(".rubric-row").offsetHeight')).toBeLessThan(50);
   expect(await lefts()).toEqual([0, 0, 0]);
   await browser.value(`document.querySelectorAll(".rubric-row")[1].scrollLeft = 90, ${FRAME}`);
   expect(await lefts()).toEqual([90, 90, 90]);
