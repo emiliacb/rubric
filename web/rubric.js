@@ -700,23 +700,23 @@ export class Editor {
       return words.getBoundingClientRect();
     };
     const { top, bottom } = wordsOf(box ?? own);
-    const isFolded = down ? bottom > cursor.bottom + cursor.height / 2 : top < cursor.top - cursor.height / 2;
-    if (isFolded && !box) return false;
-    if (!isFolded && !target) {
+    // Between two lines of the same words the browser knows on which one the cursor is.
+    if (down ? bottom > cursor.bottom + cursor.height / 2 : top < cursor.top - cursor.height / 2) return false;
+    if (!target) {
       if (!extend) this.#draw(note.inTable(down ? LEAVE_DOWN : LEAVE_UP));
       return true;
     }
     const x = this.#column ?? cursor.left;
-    let into = isFolded ? box : target;
-    if (!isFolded && isRow(target)) {
+    let into = target;
+    if (isRow(target)) {
       const boxes = [...target.querySelectorAll(":scope > .rubric-box")];
       const its = box ? [...own.querySelectorAll(":scope > .rubric-box")].indexOf(box) : boxes.findIndex((one) => x < one.getBoundingClientRect().right);
       into = boxes[its] ?? boxes.at(-1);
     }
-    if (!isFolded) into.scrollIntoView({ block: "nearest" }); // no place out of the window can be found
+    into.scrollIntoView({ block: "nearest" }); // no place out of the window can be found
     const { left, right } = into.getBoundingClientRect();
     const words = wordsOf(into);
-    const y = isFolded ? (down ? cursor.bottom + cursor.height / 2 : cursor.top - cursor.height / 2) : down ? words.top + 5 : words.bottom - 5;
+    const y = down ? words.top + 5 : words.bottom - 5;
     const { offsetNode, offset } = document.caretPositionFromPoint(Math.max(left + 1, Math.min(x, right - 1)), y) ?? {};
     const place = into.contains(offsetNode) ? this.#placeOf(offsetNode, offset) : this.#placeOf(into, 0);
     const head = note.byteOf(this.#past(place, extend ? note.placeOf(note.anchor) : place));
