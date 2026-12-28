@@ -26,9 +26,9 @@ What Markdown does not do: emphasis over several lines, a heading underlined wit
 
 | File | Size | With gzip |
 |---|---:|---:|
-| `rubric.js` | 28.1 KB | 10.4 KB |
-| `rubric.wasm` | 152.8 KB | 54.5 KB |
-| `rubric.css` | 9.3 KB | 2.8 KB |
+| `rubric.js` | 46.9 KB | 16.6 KB |
+| `rubric.wasm` | 257.9 KB | 93.1 KB |
+| `rubric.css` | 14.5 KB | 3.8 KB |
 
 A window needs the crate in `window/`. It builds the core by itself, with the `blood` that is in the `PATH`.
 
@@ -58,7 +58,7 @@ A press on a link calls `onLink` with its address as it is written, or with the 
 
 For a field as the one of a message: `onEnter` answers whether the program took the key, when it is pressed alone and nothing is being composed, `hint` is seen while there is no text, and `editor.open("")` puts another text, with nothing to undo. With `height: auto; max-height: 8lh` it grows from one line up to there, and then scrolls. While a list of options is seen, Enter is of the list. To compile `rubric.wasm` only once, give the same `WebAssembly.Module` to every field.
 
-A table is always seen with its cells, in a page and in a window, unless the marks are always seen, and the cursor goes inside of them. A press in a cell that a row lacks writes it. Tab and Shift+Tab go to the next cell and to the one before, Enter to the one below, and Tab in the last cell or Enter in the last row adds a row. The arrows leave the table by its edges, and write a line there if the note has none. Near the table there are buttons to add and remove a row and a column. Each write puts the columns in line with spaces, as a part of the same step to undo, and a `|` that is written in a cell is escaped. A table that is only read keeps its bytes.
+A table is always seen with its cells, in a page and in a window, unless the marks are always seen, and the cursor goes inside of them. A press in a cell that a row lacks writes it. Tab and Shift+Tab go to the next cell and to the one before, Enter to the one below, and Tab in the last cell or Enter in the last row adds a row. The arrows leave the table by its edges, and write a line there if the note has none. Near the table there are buttons to add and remove a row and a column. Each write puts the columns in line with spaces, as a part of the same step to undo, and a `|` that is written in a cell is escaped. A selection that has all the words of its first and of its last cell takes the whole table: it is erased, written over and copied with its bars and its rule. A table that is only read keeps its bytes.
 
 Enter goes on with a list or a quote, and ends it in an item without words. Shift+Enter only breaks the line.
 
@@ -68,6 +68,33 @@ What is not changed keeps its bytes, also a line break that is `\r\n` or `\r`; a
 
 In a window, `Field::new("note", &text, markdown::style)`, as in `window/src/main.rs`. `field.shows_marks` and `field::replace` do the same there, and `HasField::text_changed` is called when the text is another one, `HasField::link_pressed` as `onLink`, and `HasField::focus_changed` when the field gets the keys or loses them. `field.picture` is `picture`: it answers an `Image` of Rune, that the app loads and keeps, and its size if it is known. In a table a picture is seen as a link. `field.limit` is the height up to which it grows from one line, and then it scrolls. `HasField::enter_pressed` answers whether the app took Enter, `field.hint` is seen while there is no text, and `field.open("", tx)` puts another text, with nothing to undo. `HasField::takes_pictures` says whether the app wants the pictures that are pasted or dropped, `HasField::pictures_given` gives them with a number, and `given::write_given` writes the text for that number, at once or later. `options::add_plugin(&mut field, manifest)` adds a plugin there. `HasField::request` gets a number with each question, and the app gives the answer with `options::answered` and that number, at once or later. The app puts `options::options(state, cx)`, the list or the card of the link under the mouse, at the root of its view. `field.theme` has the styles, which can change at any time, and `field.missing` is `missing`. A code has a button that copies it while the mouse is over it. Inside a page of the app that scrolls, `field.scroller` is the key of what scrolls, and the field is as high as its text.
 
+## What changed
+
+`createChanges` draws what changed between two texts, over how both look: headings, lists, code and tables too. It is only read. What came is green and what went away is red and struck, each with its sign at the side, and the words that changed in a line are marked more. A part with no changes can be folded: it says how many lines it has, and opens when it is pressed. Rubric does not compare the texts: the program says what changed.
+
+```js
+import { createChanges } from "./rubric.js";
+const changes = await createChanges(element, {
+  core: "/rubric.wasm",
+  before: "ten boats",
+  after: "twelve boats\nand more",
+  parts: [
+    { is: "removed", count: 1, words: [[[0, 3]]] },
+    { is: "added", count: 2, words: [[[0, 6]]] },
+  ],
+  onOpen,
+});
+changes.go(1); // marks the next change and scrolls to it, or with -1 the one before
+changes.choose(3); // marks the change that starts in that part, or a folded part; null marks none
+changes.open(3); // shows the lines of a folded part
+changes.show({ before, after, parts }); // others
+changes.close();
+```
+
+`parts` goes through all the lines of both texts. The ones that are `same` or `folded` are in both, `removed` only in `before`, and `added` only in `after`; a text that is empty has no lines. `words` has, for each line, where the words that changed start and end, as JavaScript counts. If they are in a mark that hides, as the address of a link, the line shows its marks. `onOpen` gets the number of a folded part that was pressed. Nothing of the text is run, and pictures are seen as links.
+
+In a window, `Changes::new("changes", what, markdown::style)` takes the same as JSON, and `changes.view(is_dark, on_open)` is what is drawn. `changes.opened` and `changes.chosen` are of the app, `changes.go` does the same, and `changes.key_of(part)` is what the app scrolls to.
+
 ## Its styles
 
 The font, its size and the height of a line are the ones of the element, as anything in CSS. The rest are variables, on `.rubric` or on your element, and `field.theme` has the same in a window:
@@ -75,6 +102,7 @@ The font, its size and the height of a line are the ones of the element, as anyt
 | In a page | In a window | What it is |
 |---|---|---|
 | `--rubric-back`, `-fill`, `-line`, `-quiet`, `-accent` | `back`, `fill`, `line`, `quiet`, `accent` | behind the lists and the cards, behind code and what is chosen, the borders, the marks, the links |
+| `--rubric-added`, `-removed` | `added`, `removed` | what came and what went away |
 | `--rubric-cursor` | `accent` | the cursor |
 | `--rubric-selection` | `selection` | behind what is selected |
 | `--rubric-radius` | `radius` | the corners of the cards and of the list |
@@ -108,6 +136,8 @@ Each one arrives with its first file.
 - `tests/`: the cases that both have to pass
 
 `tests/keys.json` has the keys that a person presses, and the text and the selection that they leave, in bytes. `seen` is the text without the marks that hide.
+
+`tests/changes.json` has two texts and what changed, which the page and the window draw.
 
 `tests/previews/pages.json` has pages and the card that each one gives. `body` is the page, or `base64` when it is not UTF-8. `card` has only what the page says: nothing else may be shown.
 

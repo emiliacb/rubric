@@ -1,0 +1,198 @@
+{
+ "before": "# The boats\n\nWe have ñandú 🚤 ten boats.\n\none\ntwo\nthree\nfour\n\n- [ ] paint the red one\n- wash it\n\nSee [the port](https://old.example).\n\n| Boat | Owner |\n| --- | --- |\n| Ana | Tom |\n| Rio | Lucy |\n\n```\nlet boats = 10;\n```\n<img src=x onerror=\"window.ran = 1\">\n",
+ "after": "## The boats\n\nWe have ñandú 🛶 twelve boats.\n\none\ntwo\nthree\nfour\n\n- [x] paint the red one\n- wash it\n- **sell it**\n\nSee [the port](https://new.example).\n\n| Boat | Owner |\n| --- | --- |\n| Ana | Tomas |\n| Rio | Lucy |\n| Sol | Ada |\n\n```\nlet boats = 12;\n```\n<img src=x onerror=\"window.ran = 1\">\n",
+ "parts": [
+  {
+   "is": "removed",
+   "count": 1,
+   "words": [
+    [
+     [
+      0,
+      1
+     ]
+    ]
+   ]
+  },
+  {
+   "is": "added",
+   "count": 1,
+   "words": [
+    [
+     [
+      0,
+      2
+     ]
+    ]
+   ]
+  },
+  {
+   "is": "same",
+   "count": 1
+  },
+  {
+   "is": "removed",
+   "count": 1,
+   "words": [
+    [
+     [
+      14,
+      16
+     ],
+     [
+      17,
+      20
+     ]
+    ]
+   ]
+  },
+  {
+   "is": "added",
+   "count": 1,
+   "words": [
+    [
+     [
+      14,
+      16
+     ],
+     [
+      17,
+      23
+     ]
+    ]
+   ]
+  },
+  {
+   "is": "folded",
+   "count": 6
+  },
+  {
+   "is": "removed",
+   "count": 1,
+   "words": [
+    [
+     [
+      3,
+      4
+     ]
+    ]
+   ]
+  },
+  {
+   "is": "added",
+   "count": 1,
+   "words": [
+    [
+     [
+      3,
+      4
+     ]
+    ]
+   ]
+  },
+  {
+   "is": "same",
+   "count": 1
+  },
+  {
+   "is": "added",
+   "count": 1
+  },
+  {
+   "is": "same",
+   "count": 1
+  },
+  {
+   "is": "removed",
+   "count": 1,
+   "words": [
+    [
+     [
+      23,
+      26
+     ]
+    ]
+   ]
+  },
+  {
+   "is": "added",
+   "count": 1,
+   "words": [
+    [
+     [
+      23,
+      26
+     ]
+    ]
+   ]
+  },
+  {
+   "is": "same",
+   "count": 3
+  },
+  {
+   "is": "removed",
+   "count": 1,
+   "words": [
+    [
+     [
+      8,
+      11
+     ]
+    ]
+   ]
+  },
+  {
+   "is": "added",
+   "count": 1,
+   "words": [
+    [
+     [
+      8,
+      13
+     ]
+    ]
+   ]
+  },
+  {
+   "is": "same",
+   "count": 1
+  },
+  {
+   "is": "added",
+   "count": 1
+  },
+  {
+   "is": "same",
+   "count": 2
+  },
+  {
+   "is": "removed",
+   "count": 1,
+   "words": [
+    [
+     [
+      12,
+      14
+     ]
+    ]
+   ]
+  },
+  {
+   "is": "added",
+   "count": 1,
+   "words": [
+    [
+     [
+      12,
+      14
+     ]
+    ]
+   ]
+  },
+  {
+   "is": "same",
+   "count": 3
+  }
+ ]
+}

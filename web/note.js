@@ -9,7 +9,7 @@ export const NEXT = 0, PREVIOUS = 1, BELOW = 2, LEAVE_DOWN = 3, LEAVE_UP = 4, AD
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
-function sizeOf(text) {
+export function sizeOf(text) {
   let size = text.length;
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
@@ -81,12 +81,62 @@ export class Note {
   }
 
   get selected() {
-    const from = this.placeOf(Math.min(this.anchor, this.head));
-    const to = this.placeOf(Math.max(this.anchor, this.head));
+    const { from: start, to: end } = this.#taken();
+    const [from, to] = [start, end].map((byte) => this.placeOf(byte));
     const lines = this.lines.slice(from.line, to.line + 1).map((line) => line.text);
     lines.push(lines.pop().slice(0, to.at));
     lines[0] = lines[0].slice(from.at);
     return lines.join("\n");
+  }
+
+  /** The two ends of what is selected, and whether a table is in it whole. A table with its cells drawn that has all the words of its first and of its last cell in it is taken whole, with what is around its words. */
+  #taken() {
+    const ends = [this.anchor, this.head].sort((a, b) => a - b);
+    let [from, to] = ends;
+    let hasTable = false;
+    if (!this.hasCells || from === to) return { from, to, hasTable };
+    for (const end of ends) {
+      const table = this.#tableOf(this.placeOf(end).line);
+      if (!table || ends[0] > table.open || ends[1] < table.close) continue;
+      // In a table of one cell its words are only words.
+      if (table.isOneCell && (ends[0] > table.from || ends[1] < table.to)) continue;
+      hasTable = true;
+      from = Math.min(from, table.from);
+      to = Math.max(to, table.to);
+    }
+    return { from, to, hasTable };
+  }
+
+  /** The table of a line, or null: where it starts and ends, and where the words of its first cell start and the ones of its last cell end. */
+  #tableOf(line) {
+    const bit = (name) => 1 << this.styles.indexOf(name);
+    const is = (one, name) => one >= 0 && one < this.lines.length && (this.look(one, 1, null)[0].style & bit(name)) !== 0;
+    if (!is(line, "table")) return null;
+    let first = line;
+    while (first > 0 && !is(first, "header")) first--;
+    let last = line;
+    while (is(last + 1, "table")) last++;
+    // The rule has no cells, and can be the last line.
+    const lastRow = this.cellsOf(last).length ? last : first;
+    const [head, tail] = [this.cellsOf(first), this.cellsOf(lastRow)];
+    if (!head.length || !tail.length) return null;
+    // An empty cell has no words, so any place in it has all of them.
+    const [start, end] = [head[0], tail.at(-1)];
+    return {
+      from: this.byteOf({ line: first, at: 0 }),
+      to: this.byteOf({ line: last, at: this.lines[last].text.length }),
+      open: this.byteOf({ line: first, at: 0 }) + (start.from < start.to ? start.from : start.end),
+      close: this.byteOf({ line: lastRow, at: 0 }) + (end.from < end.to ? end.to : end.start),
+      isOneCell: first === lastRow && head.length === 1,
+    };
+  }
+
+  /** Selects all of each table that what is selected takes whole, and answers whether there is one. */
+  takeTables() {
+    const { from, to, hasTable } = this.#taken();
+    if (!hasTable) return false;
+    this.select(...(this.anchor < this.head ? [from, to] : [to, from]));
+    return true;
   }
 
   /** Another text, with nothing to undo. */
@@ -306,13 +356,17 @@ export class Note {
   }
 
   insert(text) {
-    return this.#act((core, id, out) => this.#with(text.toWellFormed(), (at, size) => core[this.hasCells ? "rubric_insert_in_cell" : "rubric_insert"](id, at, size, out, 5)));
+    // A table that is taken whole has no cell where the words could stay.
+    const inCells = !this.takeTables() && this.hasCells;
+    return this.#act((core, id, out) => this.#with(text.toWellFormed(), (at, size) => core[inCells ? "rubric_insert_in_cell" : "rubric_insert"](id, at, size, out, 5)));
   }
   enter() {
     return this.inTable(BELOW) ?? this.#act((core, id, out) => core.rubric_enter(id, out, 5));
   }
   /** Goes to another cell, or changes the rows or the columns. It is null if the cursor is not in a table with its cells drawn. */
   inTable(what) {
+    // Enter writes over a table that is taken whole, as the other keys do.
+    if (what === BELOW && this.takeTables()) return null;
     return this.hasCells ? this.#act((core, id, out) => core.rubric_in_table(id, what, out, 5)) : null;
   }
   /** Goes to a cell of a row, and writes it if the row has not so many. */
@@ -373,6 +427,9 @@ export class Note {
     return this.#act((core, id, out) => core[this.hasCells ? "rubric_move_in_table" : "rubric_move"](id, unit, forward, extend, out, 5));
   }
   erase(unit, forward) {
+    const { from, to, hasTable } = this.#taken();
+    // The selection that is undone to is the one that was there.
+    if (hasTable) return this.replace(from, to, "");
     return this.#act((core, id, out) => core[this.hasCells ? "rubric_erase_in_cell" : "rubric_erase"](id, unit, forward, out, 5));
   }
   undo() {

@@ -1,5 +1,6 @@
 //! The editor in a window drawn with Rune.
 pub mod cards;
+pub mod changes;
 mod code;
 pub mod field;
 pub mod given;

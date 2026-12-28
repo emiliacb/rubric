@@ -3,7 +3,9 @@ import { ADD_COLUMN, ADD_ROW, ALL, BELOW, ERASES, LEAVE_DOWN, LEAVE_UP, LETTER, 
 import { boxAt, boxesOf, cellsOf, fit, isLacking, isRow, rowsOf } from "./cells.js";
 import { Cards } from "./cards.js";
 export { Cards };
+export { createChanges } from "./changes.js";
 import { Options } from "./options.js";
+import { check, drawPart } from "./parts.js";
 import { Peek } from "./peek.js";
 import { TableTools } from "./tools.js";
 
@@ -14,22 +16,6 @@ function drawLine({ text }) {
   const line = document.createElement("div");
   line.append(text || document.createElement("br"));
   return line;
-}
-
-/** The checker of the browser would underline what is code or a mark, also while it hides. */
-function check(element, isWords) {
-  if (isWords) element.removeAttribute("spellcheck");
-  else element.spellcheck = false;
-}
-
-function drawPart({ text, style, isPad }, names, isWords) {
-  if (!style) return document.createTextNode(text);
-  const part = document.createElement("span");
-  part.className = names(style);
-  part.classList.toggle("rubric-pad", Boolean(isPad));
-  check(part, isWords(style));
-  part.append(text);
-  return part;
 }
 
 /** Its place is kept before it arrives. If nobody says its size, it is one of 16 by 9 where the picture fits whole. */
@@ -425,12 +411,23 @@ export class Editor {
   /** Takes the selection of the page to the core. */
   #take() {
     const { anchorNode, anchorOffset, focusNode, focusOffset } = getSelection();
-    const anchor = this.#placeOf(anchorNode, anchorOffset);
-    const head = this.#placeOf(focusNode, focusOffset);
-    if (!anchor || !head) return;
+    const ends = [this.#placeOf(anchorNode, anchorOffset), this.#placeOf(focusNode, focusOffset)];
+    const isOut = ends.includes(null);
+    if (isOut && (document.activeElement !== this.#root || !ends.some(Boolean))) return;
+    const anchor = ends[0] ?? this.#edgeBeside(anchorNode, anchorOffset);
+    const head = ends[1] ?? this.#edgeBeside(focusNode, focusOffset);
     const places = [this.#past(anchor, head), this.#past(head, anchor)];
-    this.#isPast = places[0].at !== anchor.at || places[1].at !== head.at;
+    this.#isPast = isOut || places[0].at !== anchor.at || places[1].at !== head.at;
     this.note.select(...places.map((place) => this.note.byteOf(place)));
+  }
+
+  /** The end of the note that is on the side of a place out of it. A browser can leave there one end of what is selected, and then it says nothing of the keys. */
+  #edgeBeside(node, offset) {
+    const all = document.createRange();
+    all.selectNodeContents(this.#root);
+    if (all.comparePoint(node, offset) < 0) return { line: 0, at: 0 };
+    const line = this.#lines.length - 1;
+    return { line, at: this.note.lines[line].text.length };
   }
 
   /** What is selected inside of one line stays as it is, so that a bold word is selected without its marks. One that starts or ends where the line does, and has all that is seen of it, is the whole line, as when a browser selects all. */
@@ -980,6 +977,8 @@ export class Editor {
     event.preventDefault();
     const { note } = this;
     let at = this.#byteAt(event.clientX, event.clientY);
+    // A table that is moved goes whole.
+    if (this.#dragging) note.takeTables();
     const text = this.#dragging ? note.selected : event.dataTransfer.getData("text/plain");
     if (at === null) return;
     if (!this.#dragging && picturesOf(event.dataTransfer).length) {
@@ -1051,7 +1050,8 @@ export class Editor {
     const { line } = note.placeOf(note.head);
     const { focusNode, focusOffset } = getSelection();
     // Safari takes an empty line out of the page and writes in its place, and it can write beside a line.
-    if (!this.#isIn(line, focusNode)) {
+    // What is composed over a table that is taken whole goes where it was.
+    if (note.takeTables() || !this.#isIn(line, focusNode)) {
       this.#restore();
       this.#drawAround(note.insert(data));
       return;
