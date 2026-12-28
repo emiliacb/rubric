@@ -1371,6 +1371,82 @@ test("a selection between lines, as Firefox makes it, is of the lines", async ()
   expect(await both()).toEqual(["x", "x"]);
 });
 
+const TABLE = "| a | b |\n|---|---|\n| c | d |";
+const AROUND = `one\n\n${TABLE}\n\nend`;
+
+test("a table that is selected whole goes away or is written over, and one undo brings it back", async () => {
+  // The two ends of what is selected, and the text that is left.
+  for (const [from, to, left] of [[7, 32, ["one\n\n", "\n\nend"]], [5, 34, ["one\n\n", "\n\nend"]], [1, 32, ["o", "\n\nend"]], [7, 37, ["one\n\n", "nd"]]]) {
+    for (const [anchor, head] of [[from, to], [to, from]]) for (const key of ["backspace", "delete", "xy"]) {
+      await start(AROUND);
+      await browser.value(`editor.select(${anchor}, ${head})`);
+      await browser.value(FRAME);
+      if (key === "xy") await browser.type(key);
+      else await browser.key(key);
+      const now = left.join(key === "xy" ? key : "");
+      expect({ anchor, head, key, both: await both() }).toEqual({ anchor, head, key, both: [now, now] });
+      await browser.key("cmd+z");
+      expect({ anchor, head, key, both: await both() }).toEqual({ anchor, head, key, both: [AROUND, AROUND] });
+    }
+  }
+});
+
+test("a table that is selected from its first cell to its last one with the mouse goes away", async () => {
+  for (const table of [TABLE, EMPTY]) for (const isUp of [false, true]) {
+    await start(`one\n\n${table}\n\nend`);
+    const all = await cells();
+    const [left, top, , height] = all[0][0];
+    const [x, y, width, tall] = all.at(-1).at(-1);
+    const ends = [[left + 2, top + height / 2], [x + width - 2, y + tall / 2]];
+    if (isUp) ends.reverse();
+    await mouse("mousePressed", ends[0]);
+    await mouse("mouseMoved", ends[1]);
+    await mouse("mouseReleased", ends[1]);
+    await browser.value(FRAME);
+    await browser.key("backspace");
+    expect({ table, isUp, both: await both() }).toEqual({ table, isUp, both: ["one\n\n\n\nend", "one\n\n\n\nend"] });
+  }
+});
+
+const BLOCKS = ["|   |   |\n| --- | --- |\n|   |   |", "---\n\n|   |   |\n| --- | --- |\n|   |   |", TABLE, "---", "```\na\n\n```", "![a](1-1.png)", "[[a]]", "> \n> a", "- \n- [ ] a\n1. b"];
+
+test("a block that is selected with the mouse goes away, from above and from below", async () => {
+  for (const block of BLOCKS) for (const key of ["backspace", "delete"]) for (const isUp of [false, true]) {
+    await start(`one\n\n${block}\n\nend`);
+    const ends = await browser.value(`[1, -2].map((at) => { const { top, height } = [...document.querySelectorAll("#note > div > div")].at(at).getBoundingClientRect(); return [21, top + height / 2]; })`);
+    if (isUp) ends.reverse();
+    await mouse("mousePressed", ends[0]);
+    await mouse("mouseMoved", ends[1]);
+    await mouse("mouseReleased", ends[1]);
+    await browser.value(FRAME);
+    const { text, at } = await note();
+    const [from, to] = at.toSorted((a, b) => a - b);
+    expect({ block, isUp, isSelected: from < to }).toEqual({ block, isUp, isSelected: true });
+    await browser.key(key);
+    const left = text.slice(0, from) + text.slice(to);
+    expect({ block, isUp, both: await both() }).toEqual({ block, isUp, both: [left, left] });
+  }
+});
+
+test("a selection that ends out of the note is of the note up to there", async () => {
+  await browser.value('document.body.insertAdjacentHTML("afterbegin", "<p class=around>above</p>"); document.body.insertAdjacentHTML("beforeend", "<p class=around>below</p>")');
+  for (const block of BLOCKS) for (const key of ["backspace", "delete", "x"]) for (const isBelow of [true, false]) for (const isBack of [false, true]) {
+    await start(`one\n${block}\nend`);
+    await browser.value(`(() => {
+      const lines = [...document.querySelectorAll("#note > div > div")];
+      const ends = [[lines.at(${isBelow ? 1 : -1}), 0], [document.querySelectorAll(".around")[${Number(isBelow)}].firstChild, 2]];
+      if (${isBack}) ends.reverse();
+      getSelection().setBaseAndExtent(...ends[0], ...ends[1]);
+      return ${FRAME};
+    })()`);
+    await browser.key(key);
+    const written = key === "x" ? "x" : "";
+    const left = isBelow ? `one\n${written}` : `${written}end`;
+    expect({ block, key, isBelow, isBack, both: await both() }).toEqual({ block, key, isBelow, isBack, both: [left, left] });
+  }
+  await browser.value('for (const one of document.querySelectorAll(".around")) one.remove()');
+});
+
 test("the cursor is seen in a line that is taller than the page", async () => {
   await start("one\n".repeat(100) + "some words ".repeat(1000));
   await browser.key("cmd+a");

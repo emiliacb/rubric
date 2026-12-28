@@ -425,12 +425,23 @@ export class Editor {
   /** Takes the selection of the page to the core. */
   #take() {
     const { anchorNode, anchorOffset, focusNode, focusOffset } = getSelection();
-    const anchor = this.#placeOf(anchorNode, anchorOffset);
-    const head = this.#placeOf(focusNode, focusOffset);
-    if (!anchor || !head) return;
+    const ends = [this.#placeOf(anchorNode, anchorOffset), this.#placeOf(focusNode, focusOffset)];
+    const isOut = ends.includes(null);
+    if (isOut && (document.activeElement !== this.#root || !ends.some(Boolean))) return;
+    const anchor = ends[0] ?? this.#edgeBeside(anchorNode, anchorOffset);
+    const head = ends[1] ?? this.#edgeBeside(focusNode, focusOffset);
     const places = [this.#past(anchor, head), this.#past(head, anchor)];
-    this.#isPast = places[0].at !== anchor.at || places[1].at !== head.at;
+    this.#isPast = isOut || places[0].at !== anchor.at || places[1].at !== head.at;
     this.note.select(...places.map((place) => this.note.byteOf(place)));
+  }
+
+  /** The end of the note that is on the side of a place out of it. A browser can leave there one end of what is selected, and then it says nothing of the keys. */
+  #edgeBeside(node, offset) {
+    const all = document.createRange();
+    all.selectNodeContents(this.#root);
+    if (all.comparePoint(node, offset) < 0) return { line: 0, at: 0 };
+    const line = this.#lines.length - 1;
+    return { line, at: this.note.lines[line].text.length };
   }
 
   /** What is selected inside of one line stays as it is, so that a bold word is selected without its marks. One that starts or ends where the line does, and has all that is seen of it, is the whole line, as when a browser selects all. */
@@ -980,6 +991,8 @@ export class Editor {
     event.preventDefault();
     const { note } = this;
     let at = this.#byteAt(event.clientX, event.clientY);
+    // A table that is moved goes whole.
+    if (this.#dragging) note.takeTables();
     const text = this.#dragging ? note.selected : event.dataTransfer.getData("text/plain");
     if (at === null) return;
     if (!this.#dragging && picturesOf(event.dataTransfer).length) {

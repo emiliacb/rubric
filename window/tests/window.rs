@@ -616,6 +616,63 @@ fn a_selection_over_cells_takes_their_words_and_not_the_table() {
 }
 
 #[test]
+fn a_table_that_is_selected_whole_goes_away_or_is_written_over_and_one_undo_brings_it_back() {
+    let around = "one\n\n| a | b |\n|---|---|\n| c | d |\n\nend";
+    // The two ends of what is selected, and the text that is left before and after what is written.
+    for (from, to, before, after) in [(7, 32, "one\n\n", "\n\nend"), (5, 34, "one\n\n", "\n\nend"), (1, 32, "o", "\n\nend"), (7, 37, "one\n\n", "nd")] {
+        for (anchor, head) in [(from, to), (to, from)] {
+            for (key, written) in [("backspace", ""), ("delete", ""), ("cmd+x", ""), ("", "xy")] {
+                let mut person = Person::new(around);
+                person.window.state_mut().field.note.select(anchor, head);
+                if key.is_empty() {
+                    person.write(written);
+                } else {
+                    person.key(key);
+                }
+                assert_eq!(person.note().0, format!("{before}{written}{after}"), "{anchor} {head} {key}");
+                person.key("cmd+z");
+                assert_eq!(person.note().0, around, "{anchor} {head} {key}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_block_that_is_selected_goes_away_from_above_and_from_below() {
+    let empty = "|   |   |\n| --- | --- |\n|   |   |";
+    let ruled = format!("---\n\n{empty}");
+    for block in [empty, &ruled, "| a | b |\n|---|---|\n| c | d |", "---", "```\na\n\n```", "![a](1-1.png)", "[[a]]", "> \n> a", "- \n- [ ] a\n1. b"] {
+        let text = format!("one\n\n{block}\n\nend");
+        for (is_up, by_keys, key) in [(false, false, "backspace"), (true, false, "delete"), (false, true, "delete"), (true, true, "backspace")] {
+            let mut person = Person::new(&text);
+            let last = text.matches('\n').count() - 1;
+            let mut ends = [person.middle_of(1), person.middle_of(last)];
+            if is_up {
+                ends.reverse();
+            }
+            if by_keys {
+                person.press_at(30.0, ends[0], 1);
+                for _ in 0..last * 2 {
+                    person.key(if is_up { "shift+up" } else { "shift+down" });
+                }
+            } else {
+                let runtime = person.window.runtime_mut();
+                runtime.pointer_down(30.0, ends[0]);
+                runtime.pointer_move(200.0, (ends[0] + ends[1]) / 2.0);
+                runtime.pointer_move(30.0, ends[1]);
+                runtime.pointer_up(30.0, ends[1]);
+                person.window.step_frame().unwrap();
+            }
+            let (_, anchor, head) = person.note();
+            let (from, to) = (anchor.min(head), anchor.max(head));
+            assert!(from <= 4 && to >= text.len() - 4 || !by_keys && from == 4 && to == text.len() - 4, "{block} {is_up} {by_keys} {from} {to}");
+            person.key(key);
+            assert_eq!(person.note().0, format!("{}{}", &text[..from], &text[to..]), "{block} {is_up} {by_keys}");
+        }
+    }
+}
+
+#[test]
 fn a_picture_is_seen_with_its_size_and_never_bigger_than_it_is() {
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/previews/");
     let cache = ImageCache::new(Arc::new(|| {}));
