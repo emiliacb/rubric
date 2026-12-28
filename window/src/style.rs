@@ -51,12 +51,16 @@ pub struct Colors {
     pub selection: Option<Color>,
     /// Behind a card. Without one it is `back`.
     pub card: Option<Color>,
+    /// Of the lines that came and of the ones that went away.
+    pub added: Color,
+    pub removed: Color,
 }
 
 impl Colors {
     pub fn new(is_dark: bool) -> Self {
+        let [added, removed] = if is_dark { [0x006f_cf85, 0x00ff_8a7a] } else { [0x001f_7a35, 0x00b3_261e] }.map(Color::srgb);
         let [back, text, quiet, accent, fill, line] = if is_dark { [0x0012_1212, 0x00ee_eeee, 0x008c_8c8c, 0x007a_a7ff, 0x0026_2626, 0x003a_3a3a] } else { [0x00ff_ffff, 0x0011_1111, 0x008a_8a8a, 0x0025_63eb, 0x00f2_f2f2, 0x00dc_dcdc] }.map(Color::srgb);
-        Self { back, text, quiet, accent, fill, line, selection: None, card: None }
+        Self { back, text, quiet, accent, fill, line, selection: None, card: None, added, removed }
     }
 }
 
