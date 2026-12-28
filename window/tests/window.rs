@@ -8,7 +8,7 @@ use rubric_window::options;
 use rubric_window::style::{Colors, Theme};
 use rune::rune_json::{Value, parse_owned};
 use rune::tooling::{HeadlessStepper, HeadlessStepperConfig};
-use rune::{App, AppSpec, ClipboardContent, ClipboardImage, Cx, El, ImageCache, Ime, Key, KeyEvent, Mods, PhysicalInput, ScrollSpec, Tx};
+use rune::{App, AppSpec, ClipboardContent, ClipboardImage, Cursor, Cx, El, ImageCache, Ime, Key, KeyEvent, Mods, PhysicalInput, ScrollSpec, Tx};
 
 struct Ui {
     field: Field,
@@ -1145,6 +1145,60 @@ fn a_link_is_told_when_it_is_pressed() {
     person.press_at(75.0, 60.0, 1);
     assert_eq!(person.window.state_mut().links.len(), 3);
     assert_eq!(person.note().0, text);
+}
+
+#[test]
+fn a_link_has_a_hand_and_a_line_while_the_mouse_is_over_it() {
+    let mut person = Person::new("x\none [two](https://a.b) three\n[[a page|four]]");
+    let mut rest = |x: f32, y: f32| {
+        person.window.runtime_mut().pointer_move(x, y);
+        person.window.step_frames(2).unwrap();
+        person.window.runtime_mut().cursor()
+    };
+    assert_eq!(rest(66.0, 60.0), Cursor::Pointer);
+    assert_ne!(rest(300.0, 60.0), Cursor::Pointer);
+    assert_eq!(rest(36.0, 87.0), Cursor::Pointer);
+    person.window.state_mut().field.missing.insert("a page".into());
+    person.picture("window-link.png");
+    // With the cursor in it a press does not open it.
+    person.window.state_mut().field.note.select(35, 35);
+    person.window.update(|_, _| {});
+    person.window.step_frames(2).unwrap();
+    assert_ne!(person.window.runtime_mut().cursor(), Cursor::Pointer);
+}
+
+#[test]
+fn a_code_is_copied_with_the_button_that_the_mouse_shows() {
+    let mut person = Person::new("one\n```js\n  a();\n\n~~~\n```\n```\nb\n```\n> ```\n> c\n\n- ```\n    d\n  e\n  ```\n```\n\n```");
+    let find = |person: &mut Person, line: usize| {
+        let id = person.window.state_mut().field.note.lines[line].id;
+        person.window.runtime_mut().find(&format!("copy {id}"))
+    };
+    for (over, first, code) in [(2, 1, "  a();\n\n~~~"), (5, 1, "  a();\n\n~~~"), (6, 6, "b"), (8, 6, "b"), (10, 9, "c"), (13, 12, "  d\ne")] {
+        let y = person.middle_of(over);
+        person.window.runtime_mut().pointer_move(400.0, y);
+        person.window.step_frames(2).unwrap();
+        let (x, y) = find(&mut person, first).unwrap_or_else(|| panic!("no button for {over}"));
+        assert!(x > 740.0, "{x}");
+        let runtime = person.window.runtime_mut();
+        runtime.pointer_down(x, y);
+        runtime.pointer_up(x, y);
+        assert_eq!(runtime.take_copy_request().as_deref(), Some(code));
+    }
+    person.picture("window-code.png");
+    let says = |person: &mut Person| person.window.runtime_mut().accessibility_json().to_string().contains("Copied");
+    assert!(says(&mut person));
+    person.window.runtime_mut().advance_wall_time(std::time::Duration::from_secs(3));
+    person.window.step_frames(2).unwrap();
+    assert!(!says(&mut person));
+    // Out of a code, in one without words, and where the marks are always seen.
+    for (line, shows_marks) in [(0, false), (17, false), (2, true)] {
+        person.window.state_mut().field.shows_marks = shows_marks;
+        let y = person.middle_of(line);
+        person.window.runtime_mut().pointer_move(400.0, y);
+        person.window.step_frames(2).unwrap();
+        assert!((0..19).all(|first| find(&mut person, first).is_none()), "{line}");
+    }
 }
 
 #[test]
