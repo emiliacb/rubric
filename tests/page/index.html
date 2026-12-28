@@ -10,7 +10,7 @@
 </style>
 <div id="note"></div>
 <script type="module">
-  import { createEditor } from "/web/rubric.js";
+  import { createChanges, createEditor } from "/web/rubric.js";
 
   const { Instance } = WebAssembly;
   let core;
@@ -45,6 +45,13 @@
     window.editor = await createEditor(root, { core: "/dist/rubric.wasm", text, onLink: (link) => window.links.push(link), ...options });
     window.note = window.editor.note;
     root.focus();  };
+  window.startChanges = async (what) => {
+    window.opened = [];
+    window.editor?.close();
+    window.editor = null;
+    window.changes?.close();
+    window.changes = await createChanges(document.querySelector("#note"), { core: "/dist/rubric.wasm", onOpen: (part) => window.opened.push(part), ...what });
+  };
   await start("");
   window.ready = true;
 </script>
