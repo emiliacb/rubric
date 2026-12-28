@@ -21,6 +21,7 @@
 .rubric .rubric-italic { font-style: italic; }
 .rubric .rubric-strike { text-decoration: line-through; }
 .rubric .rubric-link { color: var(--rubric-accent); cursor: pointer; }
+.rubric .rubric-missing { color: var(--rubric-quiet); }
 .rubric :is(.rubric-mark, .rubric-number, .rubric-task, .rubric-bullet) { color: var(--rubric-quiet); }
 .rubric .rubric-done:not(.rubric-task) { color: var(--rubric-quiet); text-decoration: line-through; }
 

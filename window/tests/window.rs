@@ -462,18 +462,18 @@ fn a_table_has_its_columns_in_line() {
     person.window.step_frames(3).unwrap();
     person.picture("window-table.png");
     // The same side is the first letter of the second column in each line.
-    for (y, word) in [(33.0, "What"), (87.0, "`code"), (114.0, "A very"), (168.0, "y |")] {
+    for (y, word) in [(33.0, "What"), (87.0, "`code"), (141.0, "A very"), (195.0, "y |")] {
         person.window.state_mut().field.note.select(0, 0);
-        person.press_at(170.0, y, 1);
+        person.press_at(144.0, y, 1);
         let at = person.note().2;
         assert!(text[at..].starts_with(word), "{word}: {at}");
         person.window.update(|_, tx| tx.blur());
         person.window.step_frames(3).unwrap();
     }
-    person.press_at(280.0, 87.0, 1);
+    person.press_at(253.0, 87.0, 1);
     assert_eq!(person.window.state_mut().links, ["https://a.b"]);
     // Down from the line above goes in the table, and shows it as it is written.
-    person.press_at(100.0, 220.0, 1);
+    person.press_at(100.0, 247.0, 1);
     person.key("up");
     person.key("up");
     assert!(text[..person.note().2].ends_with("| x | y |") || text[..person.note().2].ends_with("| x"));
@@ -1158,7 +1158,9 @@ fn a_link_has_a_hand_and_a_line_while_the_mouse_is_over_it() {
     assert_eq!(rest(66.0, 60.0), Cursor::Pointer);
     assert_ne!(rest(300.0, 60.0), Cursor::Pointer);
     assert_eq!(rest(36.0, 87.0), Cursor::Pointer);
-    person.window.update(|ui, _| { ui.field.missing.insert("a page".into()); });
+    person.window.update(|ui, _| { ui.field.missing.insert("a page".into(), "Not there".into()); });
+    person.window.step_frames(120).unwrap();
+    assert_eq!(person.window.runtime_mut().help_tooltip().map(|(says, _)| says), Some("Not there"));
     person.picture("window-link.png");
     // With the cursor in it a press does not open it.
     person.window.state_mut().field.note.select(35, 35);

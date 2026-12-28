@@ -1036,6 +1036,16 @@ test("a link is told when it is pressed", async () => {
   expect(await both()).toEqual([text, text]);
 });
 
+test("a link that leads to nothing is quieter, and says why under the mouse", async () => {
+  await start("x\n[[a page|four]] and [five](https://a.b) and **[[ñoño]]**");
+  const missing = () => browser.value('[...document.querySelectorAll(".rubric-missing:not(.rubric-hidden)")].map(({ textContent, title }) => [textContent, title])');
+  expect(await missing()).toEqual([]);
+  await browser.value('editor.missing = new Map([["a page", "Not there"], ["ñoño", "Neither"]])');
+  expect(await missing()).toEqual([["four", "Not there"], ["ñoño", "Neither"]]);
+  await browser.value("editor.missing = new Map()");
+  expect(await missing()).toEqual([]);
+});
+
 test("nothing is marked as near when the note does not have the keys", async () => {
   await start("# one");
   expect(await seen()).toBe("# one");

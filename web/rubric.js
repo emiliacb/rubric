@@ -98,6 +98,7 @@ export class Editor {
   #onLink;
   #pictureOf;
   #onPictures;
+  #missing = new Map();
   /** The addresses of the pictures that did not arrive. They are seen as links. */
   #failed = new Set();
   /** The link that the mouse is pressing. */
@@ -271,6 +272,12 @@ export class Editor {
 
   set marks(marks) {
     this.#marks = marks;
+    this.#dress();
+  }
+
+  /** The addresses of the links that lead to nothing, each with what is said of it under the mouse. */
+  set missing(missing) {
+    this.#missing = missing;
     this.#dress();
   }
 
@@ -488,9 +495,18 @@ export class Editor {
       for (const { path, words, text } of [...pictures.filter(({ found }) => !found), ...(card ? [card] : [])]) line.append(this.#cards.draw(path, words || text, text));
     }
     this.#looks.set(line, key);
-    for (const [i, { style: has, hides }] of parts.entries()) {
+    const link = 1 << this.note.styles.indexOf("link");
+    let byte = this.note.byteOf({ line: index, at: 0 });
+    for (const [i, { style: has, hides, size }] of parts.entries()) {
       const isPicture = pictures.some(({ first, last, isAway }) => isAway && first <= i && i <= last);
-      if (has) line.childNodes[i].classList.toggle("rubric-hidden", hides || isPicture);
+      const node = line.childNodes[i];
+      if (has) node.classList.toggle("rubric-hidden", hides || isPicture);
+      if (has & link) {
+        const says = this.#missing.size ? this.#missing.get(this.note.linkAt(byte + 1)?.text.trim()) : undefined;
+        node.classList.toggle("rubric-missing", says !== undefined);
+        node.title = says ?? "";
+      }
+      byte += size;
     }
     line.classList.toggle("rubric-blank", parts.length > 0 && !pictures.length && parts.every(({ hides }) => hides));
     return isNew;
