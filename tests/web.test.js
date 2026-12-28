@@ -1541,6 +1541,41 @@ test("a style without a selection is for what is written next, also if it is com
   expect(browser.errors).toEqual([]);
 });
 
+test("a code is copied with the button that the mouse shows", async () => {
+  const text = "one\n```js\n  a();\n\n~~~\n```\n```\nb\n```\n> ```\n> c\n\n- ```\n    d\n  e\n  ```\n```\n\n```";
+  await start(text);
+  await browser.value("note.select(1, 1), document.querySelector('#note').blur(), document.querySelector('#note').focus()");
+  await browser.value(FRAME);
+  const before = await note();
+  const button = () => browser.value(`(() => {
+    const button = document.querySelector(".rubric-copy-code:popover-open");
+    if (!button) return null;
+    const { left, top, width, height } = button.getBoundingClientRect();
+    return { at: [left + width / 2, top + height / 2], says: button.ariaLabel, gap: document.querySelector("#note > div").getBoundingClientRect().right - left - width };
+  })()`);
+  const over = async (line) => {
+    const y = await browser.value(`(() => { const { top, height } = document.querySelectorAll("#note > div > div")[${line}].getBoundingClientRect(); return top + height / 2; })()`);
+    await browser.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 400, y });
+    return button();
+  };
+  for (const [line, code] of [[2, "  a();\n\n~~~"], [5, "  a();\n\n~~~"], [6, "b"], [8, "b"], [10, "c"], [13, "  d\ne"]]) {
+    const { at, gap } = await over(line);
+    expect(gap).toBeLessThan(1);
+    for (const type of ["mousePressed", "mouseReleased"]) await mouse(type, at);
+    expect(await browser.value("navigator.clipboard.readText()")).toBe(code);
+    expect((await button()).says).toBe("Copied");
+  }
+  expect(await note()).toEqual(before);
+  expect(await browser.value("document.activeElement.id")).toBe("note");
+  await browser.value("new Promise((done) => setTimeout(done, 2100))");
+  expect((await button()).says).toBe("Copy");
+  // Out of a code, in one without words, and where the marks are always seen.
+  for (const line of [0, 17]) expect(await over(line)).toBe(null);
+  await browser.value("editor.marks = true");
+  expect(await over(2)).toBe(null);
+  expect(browser.errors).toEqual([]);
+});
+
 test("the program can take a key before the note", async () => {
   await start("one");
   await browser.value('document.addEventListener("keydown", (event) => event.preventDefault(), { capture: true, once: true })');

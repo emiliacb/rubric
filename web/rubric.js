@@ -8,6 +8,7 @@ import { Options } from "./options.js";
 import { check, drawPart } from "./parts.js";
 import { Peek } from "./peek.js";
 import { TableTools } from "./tools.js";
+import { CodeCopy } from "./code.js";
 
 const PART = 100; // lines drawn together, so the browser skips the ones that are not seen
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -127,6 +128,7 @@ export class Editor {
   #cards;
   #peek;
   #tools;
+  #code;
 
   constructor(root, note, { marks, onChange, onEnter, hint, onLink, picture, drawn, onPictures, request }) {
     this.#root = root;
@@ -160,6 +162,7 @@ export class Editor {
       does: (box, what) => this.#changeTable(box, { addRow: ADD_ROW, addColumn: ADD_COLUMN, removeRow: REMOVE_ROW, removeColumn: REMOVE_COLUMN }[what]),
       signal: this.#stop.signal,
     });
+    this.#code = new CodeCopy(root, note, { lines: () => this.#lines, hasMarks: () => this.#marks, signal: this.#stop.signal });
     root.classList.add("rubric");
     root.contentEditable = "true";
     root.role = "textbox";
@@ -269,6 +272,7 @@ export class Editor {
     if (this.#composing) this.#restore();
     this.note.open(text);
     this.#options.close();
+    this.#code.hide();
     this.#drawAll();
     if (document.activeElement === this.#root) this.#show();
     else this.#dress();
@@ -291,6 +295,7 @@ export class Editor {
     this.settle();
     this.#marks = marks;
     this.note.hasCells = !marks;
+    this.#code.hide();
     this.#dress();
   }
 
