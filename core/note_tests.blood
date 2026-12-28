@@ -237,6 +237,23 @@ test "a line break of any kind is one letter" {
     }
 }
 
+test "two edits are made one, wherever they are" {
+    let places: [(u64, u64, u64, u64); 5] = [(1, 2, 6, 7), (6, 7, 1, 2), (2, 5, 3, 4), (3, 4, 0, 8), (4, 4, 4, 4)]
+    for (first_from, first_to, second_from, second_to) in places {
+        let n = note("abcdefgh")
+        let _ = n.replace(first_from, first_to, bytes("XY"), .Other)
+        let _ = n.replace(second_from, second_to, bytes("Z"), .Other)
+        let after = now(n)
+        assert n.steps == 2 && n.fold()
+        let _ = n.undo()
+        assert now(n) == "0 0 abcdefgh"
+        let _ = n.redo()
+        assert (n.text.to_str() ?? "") == after[after.len() - n.text.len()..]
+        let _ = n.undo()
+        assert !n.fold()
+    }
+}
+
 test "undo keeps the last thousand edits" {
     let n = note("")
     for _ in 0..1100 {

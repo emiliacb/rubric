@@ -208,8 +208,12 @@ fn choose<S: HasField>(state: &mut S, at: usize, tx: &mut Tx) {
         let (Some((plugin, _)), true) = (&options.asked, at < options.list.len()) else { return false };
         let chosen = options.list.swap_remove(at);
         post = chosen.post;
-        field.note.choose(&options.plugins[*plugin], &chosen.insert);
+        let plugin = *plugin;
         options.shut();
+        field.grouped(None, None, |field| {
+            let insert = field.written(&chosen.insert);
+            field.note.choose(&field.options.plugins[plugin], &insert);
+        });
         field.changed(tx);
         true
     });

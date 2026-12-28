@@ -10,10 +10,12 @@ use rune::{Cursor, Cx, Drag, El, GrowthSpec, Ime, InlineAlign, InlineBox, Key, K
 use crate::cards::{self, Below, Cards};
 use crate::code::{self, Copies};
 use crate::given::{self, Given};
-use crate::note::{ERASES, Link, Look, Note, Unit, WROTE, styles};
+use crate::grid::Last;
+use crate::note::{ERASES, Link, Look, Note, Unit, styles};
 use crate::options::{self, Options};
 use crate::peek::{self, Peek};
 use crate::style::{Colors, Sign, Style, Styler, Theme};
+use crate::table;
 
 /// Answers what is drawn for an address.
 pub type Pictures = Box<dyn Fn(&str) -> Option<Picture>>;
@@ -48,6 +50,7 @@ pub struct Field {
     styler: Styler,
     /// What is being composed, which is not yet in the text.
     composed: String,
+    pub(crate) last: Option<Last>,
     pub(crate) is_focused: bool,
     /// The selection whose marks were seen when the mouse was pressed. They stay until it is left, so that what is under it does not move.
     held: Option<Option<(usize, usize)>>,
@@ -64,7 +67,7 @@ pub struct Field {
     /// Where the byte was drawn where what is selected starts, if the cursor is not there.
     start: (usize, [f32; 4]),
     /// The side where the up and down keys go, while no other key is pressed.
-    column: Option<f32>,
+    pub(crate) column: Option<f32>,
 }
 
 /// Its place is kept by its size, in points. Without one it is the one of the image, or a place of 16 by 9 until that is known.
@@ -149,7 +152,7 @@ pub fn replace<S: HasField>(state: &mut S, from: usize, to: usize, text: &str, t
 /// Without a selection it is for the word or the line where the cursor is, or for what is written next. It can be undone at once.
 pub fn format<S: HasField>(state: &mut S, style: &str, tx: &mut Tx) -> bool {
     state.field().composed.is_empty() && edit(state, tx, |field, tx| {
-        field.note.format(style);
+        field.grouped(None, None, |field| field.note.format(style));
         field.changed(tx);
         true
     })
@@ -158,7 +161,9 @@ pub fn format<S: HasField>(state: &mut S, style: &str, tx: &mut Tx) -> bool {
 /// Another line, which goes on with a list, as Enter makes it when the app does not take it. Answers whether it did: what is composed has the key.
 pub fn enter<S: HasField>(state: &mut S, tx: &mut Tx) -> bool {
     state.field().composed.is_empty() && edit(state, tx, |field, tx| {
-        field.note.enter();
+        if !field.go_below() {
+            field.note.enter();
+        }
         field.changed(tx);
         true
     })
@@ -166,7 +171,7 @@ pub fn enter<S: HasField>(state: &mut S, tx: &mut Tx) -> bool {
 
 impl Field {
     pub fn new(key: &'static str, text: &str, styler: Styler) -> Self {
-        Self { note: Note::new(text), shows_marks: false, theme: Theme::default(), scroller: None, limit: None, hint: String::new(), opens_links: true, hides_cursor: Cell::new(false), missing: HashMap::new(), picture: Box::new(|_| None), options: Options::default(), cards: Cards::default(), peek: Peek::default(), copies: Copies::default(), key, styles: styles(), styler, composed: String::new(), is_focused: false, held: None, pressed: 0, link: None, before: None, top: 0.0, width: 0.0, cursor: [0.0; 4], start: (0, [0.0; 4]), column: None }
+        Self { note: Note::new(text), shows_marks: false, theme: Theme::default(), scroller: None, limit: None, hint: String::new(), opens_links: true, hides_cursor: Cell::new(false), missing: HashMap::new(), picture: Box::new(|_| None), options: Options::default(), cards: Cards::default(), peek: Peek::default(), copies: Copies::default(), key, styles: styles(), styler, composed: String::new(), last: None, is_focused: false, held: None, pressed: 0, link: None, before: None, top: 0.0, width: 0.0, cursor: [0.0; 4], start: (0, [0.0; 4]), column: None }
     }
 
     /// Another text, as when a message was sent: nothing of the one before can be undone.
@@ -183,9 +188,7 @@ impl Field {
     pub fn amend(&mut self, text: &str, head: usize, tx: &mut Tx) {
         let old = self.note.lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>().join("\n");
         if old != text {
-            let from = old.char_indices().zip(text.chars()).find(|((_, one), other)| one != other).map_or(old.len().min(text.len()), |((at, _), _)| at);
-            let same: usize = old[from..].chars().rev().zip(text[from..].chars().rev()).take_while(|(one, other)| one == other).map(|(one, _)| one.len_utf8()).sum();
-            self.note.replace(from, old.len() - same, &text[from..text.len() - same]);
+            self.note.write_over(0, &old, text);
         }
         self.composed.clear();
         self.options.close();
@@ -261,13 +264,13 @@ impl Field {
             Ime::Preedit(text, ..) => {
                 // What is selected goes away when it starts, as in a page.
                 if !text.is_empty() && !self.note.selected().is_empty() {
-                    self.note.insert("");
+                    self.grouped(None, None, |field| field.write(""));
                 }
                 self.composed.clone_from(text);
             }
             Ime::Commit(text) => {
                 self.composed.clear();
-                self.note.insert(text);
+                self.grouped(None, None, |field| field.write(text));
             }
             _ => return false,
         }
@@ -276,7 +279,7 @@ impl Field {
     }
 
     /// Does what a key does beside what a plugin starts and ends, and answers whether it did something.
-    fn pair(&mut self, key: u32) -> bool {
+    pub(crate) fn pair(&mut self, key: u32) -> bool {
         self.options.plugins.iter().any(|plugin| self.note.pair(plugin, key))
     }
 
@@ -302,13 +305,20 @@ impl Field {
 
     /// The byte of the note where a letter that is seen is.
     pub(crate) fn byte_of(&self, id: &str, at: usize) -> Option<usize> {
-        // A cell of a table has also where it starts.
-        let (id, start) = id.split_once(':').unwrap_or((id, "0"));
-        let (id, start) = (id.parse::<u64>().ok()?, start.parse::<usize>().ok()?);
+        // A cell of a table has also its column.
+        let (id, column) = id.split_once(':').map_or((id, None), |(id, column)| (id, column.parse::<usize>().ok()));
+        let id = id.parse::<u64>().ok()?;
         let line = self.note.lines.iter().position(|line| line.id == id)?;
         let mut left = at;
-        let mut byte = 0;
-        for piece in self.pieces(line, self.note.look(line, self.near()), self.note.place_of(self.note.head)).iter().filter(|piece| piece.from >= start) {
+        let (pieces, mut byte) = match column {
+            Some(column) => {
+                let cell = self.cell_range(line, column);
+                let start = cell.start;
+                (self.cell_pieces(line, cell, self.note.place_of(self.note.head)), start)
+            }
+            None => (self.pieces(line, self.note.look(line, self.near()), self.note.place_of(self.note.head)), 0),
+        };
+        for piece in &pieces {
             if left == 0 && self.sign_of(piece).is_some() {
                 return Some(self.note.byte_of(line, piece.from));
             }
@@ -324,17 +334,33 @@ impl Field {
         Some(self.note.byte_of(line, byte))
     }
 
-    /// The byte, or the end of its line on that side if only marks that hide are left there. What is selected inside of one line stays as it is, so that a bold word is selected without its marks.
+    /// The byte, or the end of its line or of its cell on that side if only marks that hide are left there. What is selected inside of one stays as it is, so that a bold word is selected without its marks.
     pub(crate) fn past(&self, byte: usize, other: usize) -> usize {
         let (line, at) = self.note.place_of(byte);
-        if byte != other && line == self.note.place_of(other).0 {
-            return byte;
-        }
-        let pieces = self.pieces(line, self.note.look(line, self.near()), self.note.place_of(self.note.head));
+        let (other_line, other_at) = self.note.place_of(other);
+        let is_selected = byte != other;
+        let (at, pieces, ends) = if let Some(table) = self.grid(line) {
+            if is_selected && !table.contains(&other_line) {
+                return byte;
+            }
+            let text = &self.note.lines[line].text;
+            let at = table::inside(text, at);
+            let cells = table::cells(text);
+            let column = table::cell_at(&cells, at);
+            if is_selected && line == other_line && table::cell_at(&cells, other_at) == column {
+                return self.note.byte_of(line, at);
+            }
+            (at, self.cell_pieces(line, self.cell_range(line, column), self.note.place_of(self.note.head)), table::words(text, &cells[column]))
+        } else {
+            if is_selected && line == other_line {
+                return byte;
+            }
+            (at, self.pieces(line, self.note.look(line, self.near()), self.note.place_of(self.note.head)), 0..self.note.lines[line].text.len())
+        };
         let mut seen = pieces.iter().filter(|piece| piece.size > 0 && (piece.is_drawn || self.sign_of(piece).is_some()));
-        let Some(first) = seen.next() else { return byte };
+        let Some(first) = seen.next() else { return self.note.byte_of(line, at) };
         let last = seen.next_back().unwrap_or(first);
-        let at = if at <= first.from { 0 } else if at >= last.from + last.size { self.note.lines[line].text.len() } else { at };
+        let at = if at <= first.from { ends.start } else if at >= last.from + last.size { ends.end } else { at };
         self.note.byte_of(line, at)
     }
 
@@ -343,13 +369,6 @@ impl Field {
         let mut style = Style::default();
         self.change(piece.style, &Colors::new(false), &mut style);
         style.sign.filter(|_| piece.hides)
-    }
-
-    /// Whether it is the space between two cells.
-    fn is_gap(&self, piece: &Piece) -> bool {
-        let mut style = Style::default();
-        self.change(piece.style, &Colors::new(false), &mut style);
-        style.is_gap && piece.hides
     }
 
     /// Whether a picture is written in the line, also if there is none to draw.
@@ -409,6 +428,29 @@ impl Field {
         (size, rune::el().size(size[0], size[1]).pixels_fit(picture.image.pixels(), SurfaceFit::Fit))
     }
 
+    /// What is drawn in a cell of a table. Its marks show only while the selection touches it.
+    fn cell_pieces(&self, line: usize, cell: Range<usize>, cursor: (usize, usize)) -> Vec<Piece<'_>> {
+        let (from, to) = (self.note.byte_of(line, cell.start), self.note.byte_of(line, cell.end));
+        let near = self.near().filter(|&(anchor, head)| anchor.min(head) <= to && anchor.max(head) >= from);
+        let text = &self.note.lines[line].text;
+        let parts = self.note.look(line, near).parts.into_iter();
+        let mut pieces: Vec<Piece> = parts
+            .filter_map(|part| {
+                let (from, to) = (part.text.start.max(cell.start), part.text.end.min(cell.end));
+                // The blanks after the words are of the bar that follows, and are seen where the cursor is.
+                let mut bar = Style::default();
+                self.change(part.style, &Colors::new(false), &mut bar);
+                let (style, hides) = if bar.is_gap { (0, false) } else { (part.style, part.hides) };
+                (from < to).then(|| Piece { text: &text[from..to], from, size: to - from, style, hides, is_drawn: !hides })
+            })
+            .collect();
+        if pieces.is_empty() {
+            pieces.push(Piece { text: "", from: cell.start, size: 0, style: 0, hides: false, is_drawn: true });
+        }
+        let is_here = cursor.0 == line && (cell.start..=cell.end).contains(&cursor.1);
+        if is_here { self.compose(pieces, cursor.1) } else { pieces }
+    }
+
     /// What a line is made of, with what is composed in its place.
     fn pieces(&self, line: usize, look: Look, (cursor, at): (usize, usize)) -> Vec<Piece<'_>> {
         let text = &self.note.lines[line].text;
@@ -418,8 +460,12 @@ impl Field {
             part.hides |= pictures.iter().any(|shown| shown.is_away && shown.from <= part.text.start && part.text.end <= shown.to);
         }
         let is_blank = !parts.is_empty() && pictures.is_empty() && parts.iter().all(|part| part.hides);
-        let mut pieces: Vec<Piece> = parts.into_iter().map(|part| Piece { text: &text[part.text.clone()], from: part.text.start, size: part.text.len(), style: part.style, hides: part.hides, is_drawn: !part.hides || is_blank }).collect();
-        if self.composed.is_empty() || cursor != line {
+        let pieces: Vec<Piece> = parts.into_iter().map(|part| Piece { text: &text[part.text.clone()], from: part.text.start, size: part.text.len(), style: part.style, hides: part.hides, is_drawn: !part.hides || is_blank }).collect();
+        if cursor == line { self.compose(pieces, at) } else { pieces }
+    }
+
+    fn compose<'a>(&'a self, mut pieces: Vec<Piece<'a>>, at: usize) -> Vec<Piece<'a>> {
+        if self.composed.is_empty() {
             return pieces;
         }
         let index = pieces.iter().position(|piece| piece.is_drawn && at <= piece.from + piece.size).unwrap_or(pieces.len());
@@ -463,17 +509,12 @@ fn pressed<S: HasField>(state: &mut S, event: &KeyEvent, tx: &mut Tx) -> bool {
 fn press<S: HasField>(field: &mut Field, event: &KeyEvent, tx: &mut Tx) -> bool {
     let mods = event.mods;
     let unit = if mods.cmd { Unit::Line } else if mods.alt { Unit::Word } else { Unit::Letter };
+    let last = field.last.take();
+    if field.table_key::<S>(event, last, tx) {
+        return true;
+    }
     match &event.key {
-        Key::Text(text) if !mods.cmd && !mods.ctrl => {
-            let mut letters = text.chars();
-            let only = letters.next().filter(|_| letters.next().is_none());
-            if !only.is_some_and(|letter| field.pair(letter.into())) {
-                field.note.insert(text);
-                if only.is_some() {
-                    field.pair(WROTE);
-                }
-            }
-        }
+        Key::Text(text) if !mods.cmd && !mods.ctrl => field.typed(text, last),
         Key::Enter if mods.shift => field.note.insert("\n"),
         Key::Enter => field.note.enter(),
         Key::Backspace if mods == Mods::NONE && field.pair(ERASES) => {}
@@ -495,8 +536,18 @@ fn press<S: HasField>(field: &mut Field, event: &KeyEvent, tx: &mut Tx) -> bool 
             field.note.move_by(Unit::All, false, false);
             field.note.move_by(Unit::All, true, true);
         }
-        Key::Command('z') if mods.shift => field.note.redo(),
-        Key::Command('z') => field.note.undo(),
+        Key::Command('z') => {
+            if mods.shift {
+                field.note.redo();
+            } else {
+                field.note.undo();
+            }
+            let head = field.note.head;
+            if field.note.selected().is_empty() && field.grid(field.note.place_of(head).0).is_some() {
+                let head = field.past(head, head);
+                field.note.select(head, head);
+            }
+        }
         Key::Command(letter @ ('c' | 'x')) => {
             if field.note.selected().is_empty() {
                 return true;
@@ -505,7 +556,7 @@ fn press<S: HasField>(field: &mut Field, event: &KeyEvent, tx: &mut Tx) -> bool 
             if *letter == 'c' {
                 return true;
             }
-            field.note.erase(Unit::Letter, false);
+            field.grouped(None, None, Field::erase_selected);
         }
         Key::Command('v') => {
             tx.read_clipboard(given::pasted::<S>);
@@ -600,6 +651,7 @@ fn dragged<S: HasField>(state: &mut S, drag: &mut Drag, tx: &mut Tx) {
     let field = state.field_mut();
     match drag.phase {
         Phase::Down => {
+            field.last = None;
             field.peek.close();
             field.held = Some(field.near());
             find_link(field, drag, tx, |state: &mut S, link, _| state.field_mut().link = link);
@@ -642,6 +694,16 @@ fn select_to<S: HasField>(field: &Field, drag: &Drag, tx: &mut Tx) {
             let is_at_end = before.ends_with(is_word) && !after.starts_with(is_word);
             field.note.move_by(unit, !is_at_end, false);
             field.note.move_by(unit, is_at_end, true);
+            let (line, at) = field.note.place_of(field.pressed);
+            if field.grid(line).is_some() {
+                // In a table it stays in the cell, and a third press takes all its words.
+                let text = &field.note.lines[line].text;
+                let cells = table::cells(text);
+                let words = table::words(text, &cells[table::cell_at(&cells, at)]);
+                let [from, to] = [words.start, words.end].map(|at| field.note.byte_of(line, at));
+                let [anchor, head] = if clicks == 2 { [field.note.anchor, field.note.head].map(|byte| byte.clamp(from, to)) } else { [from, to] };
+                field.note.select(anchor, head);
+            }
             field.changed(tx);
             options::look(state, false, tx);
             return;
@@ -757,58 +819,93 @@ fn words(field: &Field, pieces: &[Piece], whole: &Style, index: usize, places: &
     words
 }
 
-/// A line of a table: each cell is as wide as the widest one of its column. The narrow columns keep their width when they do not fit.
-fn row(field: &Field, index: usize, pieces: &[Piece], whole: &Style, places: &Places, colors: &Colors) -> El {
-    let (note, theme) = (&field.note, &field.theme);
-    let id = note.lines[index].id;
-    let columns = columns(field, index, places, colors);
-    let gap = theme.size * GAP;
-    if whole.is_rule {
-        let height = (theme.size * theme.height).round();
-        let across = rune::el().h(1.0).fill(colors.line).pin(Some(0.0), Some(height / 2.0), None, None).w(columns.iter().sum::<f32>() + gap * (columns.len() - 1) as f32).max_w_full();
-        return rune::col().w_full().child(rune::text("").key(id.to_string()).font(font(whole, theme)).w_full()).child(across);
-    }
-    let cells = cells(field, pieces).zip(columns.iter()).map(|(cell, &width)| {
-        let drawn = words(field, cell, whole, index, places, colors).draw(format!("{id}:{}", cell[0].from), whole, theme, colors).w(width);
-        if width > theme.size * WIDE { drawn.min_w(theme.size * WIDE).shrink() } else { drawn }
-    });
-    rune::row().w_full().gap(gap).children(cells)
-}
-
-/// How many times the size of the text the space between two columns is, and a column that can fold.
-const GAP: f32 = 1.2;
+/// How many times the size of the text are the space at the sides of a cell, the one above and below its words, the narrowest column and one that can fold.
+const SIDE: f32 = 0.5;
+const ABOVE: f32 = 0.15;
+const NARROW: f32 = 2.5;
 const WIDE: f32 = 5.0;
 
-fn cells<'a>(field: &Field, pieces: &'a [Piece<'a>]) -> impl Iterator<Item = &'a [Piece<'a>]> {
-    pieces.split(|piece| field.is_gap(piece)).filter(|cell| !cell.is_empty())
+/// A line of a table: each cell has its borders, and is as wide as the widest one of its column. The narrow columns keep their width when they do not fit.
+fn row<S: HasField>(field: &Field, index: usize, first: usize, widths: &[f32], whole: &Style, places: &Places, colors: &Colors) -> El {
+    let (note, theme) = (&field.note, &field.theme);
+    let id = note.lines[index].id;
+    // The line under the first one is the border between them.
+    if index == first + 1 {
+        return rune::el().key(id.to_string()).w_full();
+    }
+    let height = (theme.size * whole.size * theme.height).round();
+    let text = &note.lines[index].text;
+    let cells = table::cells(text);
+    let cursor = (places.cursor.0 == index && field.is_focused).then(|| table::cell_at(&cells, places.cursor.1));
+    let boxes = widths.iter().enumerate().map(|(column, &width)| {
+        let inside = if column < cells.len() {
+            let mut words = words(field, &field.cell_pieces(index, field.cell_range(index, column), places.cursor), whole, index, places, colors);
+            let (at, start) = (words.cursor, words.start);
+            let shows_cursor = cursor == Some(column);
+            if shows_cursor {
+                words.highlights.extend((!field.hides_cursor.get()).then(|| TextHighlight::caret(at, colors.accent)));
+            }
+            let drawn = words.draw(format!("{id}:{column}"), whole, theme, colors).w_full();
+            places.mark::<S>(field, drawn, at, start, shows_cursor, height)
+        } else {
+            rune::text("").font(font(whole, theme)).w_full()
+        };
+        let top = if index == first { 1.0 } else { 0.0 };
+        let left = if column == 0 { 1.0 } else { 0.0 };
+        // With room for the borders, so that the words do not fold.
+        let full = width + theme.size * SIDE * 2.0 + 2.0;
+        let cell = rune::col().w(full).px(theme.size * SIDE).py(theme.size * ABOVE).border_sides([top, 1.0, 1.0, left], colors.line).child(inside);
+        if width > theme.size * WIDE { cell.min_w(theme.size * (WIDE + SIDE * 2.0)).shrink() } else { cell }
+    });
+    rune::row().w_full().children(boxes)
 }
 
-fn columns(field: &Field, index: usize, places: &Places, colors: &Colors) -> Rc<Vec<f32>> {
-    let look = |line: usize| (line < field.note.lines.len()).then(|| field.note.look(line, None)).map(|look| (field.style_of(&look, colors), look)).filter(|(whole, _)| whole.is_row);
+/// The first line of the table of a line, and how wide its columns are.
+fn columns(field: &Field, index: usize, places: &Places, colors: &Colors) -> (usize, Rc<Vec<f32>>) {
+    let look = |line: usize| (line < field.note.lines.len()).then(|| field.note.look(line, None)).map(|look| field.style_of(&look, colors)).filter(|whole| whole.is_row);
     let mut first = index;
     while !places.columns.borrow().contains_key(&first) && first > 0 && look(first - 1).is_some() {
         first -= 1;
     }
     if let Some(columns) = places.columns.borrow().get(&first) {
-        return columns.clone();
+        // What is after the end of that table is of another one.
+        return (first, columns.clone());
     }
-    let mut columns = Vec::new();
-    for (line, (whole, look)) in (first..).map_while(|line| Some((line, look(line)?))) {
-        if whole.is_rule {
+    let mut columns: Vec<f32> = Vec::new();
+    for (line, whole) in (first..).map_while(|line| Some((line, look(line)?))) {
+        if line == first + 1 {
             continue;
         }
-        for (column, cell) in cells(field, &field.pieces(line, look, (usize::MAX, 0))).enumerate() {
-            let words = words(field, cell, &whole, line, places, colors);
+        for column in 0..table::cells(&field.note.lines[line].text).len() {
+            let words = words(field, &field.cell_pieces(line, field.cell_range(line, column), places.cursor), &whole, line, places, colors);
             let width = rune::text::measure(&words.text, &words.spans, font(&whole, &field.theme), None).0.ceil();
             if column == columns.len() {
-                columns.push(width);
+                columns.push(field.theme.size * NARROW);
             }
             columns[column] = f32::max(columns[column], width);
         }
     }
     let columns = Rc::new(columns);
     places.columns.borrow_mut().insert(first, columns.clone());
-    columns
+    (first, columns)
+}
+
+impl Places {
+    /// Puts in a text what tells where the cursor is, and where what is selected starts.
+    fn mark<S: HasField>(&self, field: &Field, mut drawn: El, cursor: usize, start: Option<usize>, shows_cursor: bool, tall: f32) -> El {
+        if let Some(start) = start.filter(|_| field.is_focused && field.note.head != field.note.selected().start) {
+            let place = rune::el().key("start").size(0.0, tall).on_layout(|state: &mut S, rect| {
+                let field = state.field_mut();
+                field.start = (field.note.selected().start, rect);
+            });
+            drawn = drawn.inline(start, InlineBox::new(0.0, tall).align(InlineAlign::TextCenter), place);
+        }
+        if shows_cursor {
+            let place = rune::el().key("cursor").size(0.0, tall).ime_cursor().on_layout(|state: &mut S, rect| state.field_mut().cursor = rect);
+            drawn = drawn.inline(cursor, InlineBox::new(0.0, tall).align(InlineAlign::TextCenter), place);
+        }
+        drawn
+    }
 }
 
 fn line<S: HasField>(state: &S, index: usize, places: &Places, colors: &Colors) -> El {
@@ -820,10 +917,14 @@ fn line<S: HasField>(state: &S, index: usize, places: &Places, colors: &Colors) 
     let theme = field.theme;
     let size = theme.size * whole.size;
     let height = (size * theme.height).round();
-    let pieces = field.pieces(index, look, places.cursor);
-    if pieces.iter().any(|piece| field.is_gap(piece)) {
-        return row(field, index, &pieces, &whole, places, colors);
+    if whole.is_row && !field.shows_marks {
+        let (first, widths) = columns(field, index, places, colors);
+        // With the cursor in the rule it is seen as it is written, as `Field::grid` says.
+        if !(field.is_focused && places.cursor.0 == first + 1) {
+            return row::<S>(field, index, first, &widths, &whole, places, colors);
+        }
     }
+    let pieces = field.pieces(index, look, places.cursor);
     let is_blank = !pieces.is_empty() && pictures.is_empty() && pieces.iter().all(|piece| piece.hides);
     let mut words = words(field, &pieces, &whole, index, places, colors);
     let (signs, cursor, start) = (std::mem::take(&mut words.signs), words.cursor, words.start);
@@ -846,17 +947,7 @@ fn line<S: HasField>(state: &S, index: usize, places: &Places, colors: &Colors) 
     }
     // As high as its line, so that this is seen whole. In small letters that would make the line higher.
     let tall = if size < theme.size { height - 2.0 } else { height };
-    if let Some(start) = start.filter(|_| field.is_focused && note.head != note.selected().start) {
-        let place = rune::el().key("start").size(0.0, tall).on_layout(|state: &mut S, rect| {
-            let field = state.field_mut();
-            field.start = (field.note.selected().start, rect);
-        });
-        line = line.inline(start, InlineBox::new(0.0, tall).align(InlineAlign::TextCenter), place);
-    }
-    if shows_cursor {
-        let place = rune::el().key("cursor").size(0.0, tall).ime_cursor().on_layout(|state: &mut S, rect| state.field_mut().cursor = rect);
-        line = line.inline(cursor, InlineBox::new(0.0, tall).align(InlineAlign::TextCenter), place);
-    }
+    line = places.mark::<S>(field, line, cursor, start, shows_cursor, tall);
     if let Some(fill) = whole.fill {
         // Lines that follow each other are one block, with round corners at its ends.
         let is_alone = |other: Option<usize>| other.filter(|&other| other < note.lines.len()).is_none_or(|other| field.style_of(&note.look(other, None), colors).fill.is_none());

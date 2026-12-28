@@ -108,6 +108,21 @@ pub fn erase(note: u64, unit: u32, forward: bool, mut out: [u32]) -> u32 {
     act(note, mut out) { mut n => n.erase(unit_of(unit), forward) }
 }
 
+/// How many times an edit was added to what can be undone.
+@export("rubric_steps")
+pub fn steps(note: u64) -> u32 {
+    std.hot.try_with_box<rubric.Note, u32>(note) { n => n.steps } ?? 0
+}
+
+/// Makes one of the last two edits.
+@export("rubric_fold")
+pub fn fold(note: u64) -> u32 {
+    let .Some(n) = std.hot.try_box_take<rubric.Note>(note) else { return 0 }
+    let done = n.fold()
+    let _ = std.hot.try_box_put<rubric.Note>(note, move n)
+    if done { DONE } else { REFUSED }
+}
+
 @export("rubric_undo")
 pub fn undo(note: u64, mut out: [u32]) -> u32 { act(note, mut out) { mut n => .Some(n.undo()) } }
 
