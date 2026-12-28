@@ -363,6 +363,8 @@ export class Note {
   }
   /** Goes to another cell, or changes the rows or the columns. It is null if the cursor is not in a table with its cells drawn. */
   inTable(what) {
+    // Enter writes over a table that is taken whole, as the other keys do.
+    if (what === BELOW && this.takeTables()) return null;
     return this.hasCells ? this.#act((core, id, out) => core.rubric_in_table(id, what, out, 5)) : null;
   }
   /** Goes to a cell of a row, and writes it if the row has not so many. */
