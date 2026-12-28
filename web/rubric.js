@@ -178,6 +178,7 @@ export class Editor {
       on(document, type, () => {
         this.#pressing = false;
         this.#dress();
+        this.#enter();
       });
     }
     on(root, "mousedown", (event) => {
@@ -634,6 +635,13 @@ export class Editor {
     if (!cursor) return false;
     let y = down ? cursor.bottom + cursor.height / 2 : cursor.top - cursor.height / 2;
     const card = this.#cardBeside(down)?.getBoundingClientRect();
+    const isLast = note.placeOf(note.head).line === this.#lines.length - 1;
+    if (card && down && isLast && y > card.top - cursor.height / 2) {
+      // Below a card that ends the note a browser takes the cursor out of it.
+      note.move(ALL, true, extend);
+      this.#show();
+      return true;
+    }
     if (card && down && y > card.top - cursor.height / 2) y = card.bottom + cursor.height;
     if (card && !down && y < card.bottom + cursor.height / 2) y = card.top - cursor.height / 2;
     const { offsetNode, offset } = document.caretPositionFromPoint(this.#column, y) ?? {};
