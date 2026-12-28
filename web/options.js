@@ -1,6 +1,7 @@
 /** What the plugins complete: it asks them for what is being written, and shows what they answer in a list beside the cursor. */
 import { ask } from "./ask.js";
 import { dressAs, placeBeside } from "./float.js";
+import { LEAVES } from "./note.js";
 
 let lists = 0;
 
@@ -19,6 +20,8 @@ export class Options {
   #number = 0;
   #isShut = false;
   #options = [];
+  /** What is said where there is nothing to choose. */
+  #said = null;
   #at = 0;
   #list = document.createElement("div");
 
@@ -54,6 +57,15 @@ export class Options {
     this.#plugins.push(manifest);
   }
 
+  /** What a key does beside what a plugin starts and ends, or nothing. */
+  pair(key) {
+    for (const plugin of this.#plugins) {
+      const change = this.#note.pair(plugin, key);
+      if (change) return change;
+    }
+    return null;
+  }
+
   close() {
     this.#asked = null;
     this.#isShut = false;
@@ -83,20 +95,31 @@ export class Options {
 
   async #ask(path) {
     const number = ++this.#number;
-    let options = [];
+    let found = { options: [] };
     try {
-      options = this.#note.optionsOf(await ask(this.#request, path));
+      found = this.#read(await ask(this.#request, path));
     } catch {}
     if (number !== this.#number) return;
-    if (options.length) this.#show(options);
+    if (found.options.length || found.said) this.#show(found);
     else this.#hide();
   }
 
-  #show(options) {
+  /** An answer is a list, a list with `help` below it, or only what it says where there is nothing to choose. It throws if any of it is wrong. */
+  #read(answer) {
+    if (Array.isArray(answer)) return { options: this.#note.optionsOf(answer) };
+    const { options, help, title, text } = answer;
+    if (!options) return { options: [], said: this.#note.optionsOf([{ title, text }])[0] };
+    return { options: this.#note.optionsOf(options), help: help && this.#note.optionsOf([{ title: help }])[0].title };
+  }
+
+  #show({ options, help, said }) {
     this.#options = options;
-    this.#list.replaceChildren(...options.map(({ title, text }, i) => {
+    this.#said = said;
+    this.#list.role = said ? "note" : "listbox";
+    this.#list.replaceChildren(...(said ? [said] : options).map(({ title, text }, i) => {
       const option = document.createElement("div");
-      option.role = "option";
+      if (said) option.className = "rubric-said";
+      else option.role = "option";
       option.id = `${this.#list.id}-${i}`;
       const name = document.createElement("span");
       name.textContent = title;
@@ -107,17 +130,18 @@ export class Options {
         option.append(about);
       }
       return option;
-    }));
+    }), ...(help ? [Object.assign(document.createElement("p"), { textContent: help })] : []));
     dressAs(this.#root, this.#list);
     this.#list.showPopover();
     this.#root.setAttribute("aria-controls", this.#list.id);
-    this.#select(0);
+    if (options.length) this.#select(0);
     this.#place();
   }
 
   #hide() {
     this.#number++;
     this.#options = [];
+    this.#said = null;
     if (!this.#list.matches(":popover-open")) return;
     this.#list.hidePopover();
     this.#root.removeAttribute("aria-controls");
@@ -126,14 +150,14 @@ export class Options {
 
   #select(at) {
     this.#at = at;
-    for (const [i, option] of [...this.#list.children].entries()) option.ariaSelected = String(i === at);
+    for (const i of this.#options.keys()) this.#list.children[i].ariaSelected = String(i === at);
     const option = this.#list.children[at];
     option.scrollIntoView({ block: "nearest" });
     this.#root.setAttribute("aria-activedescendant", option.id);
   }
 
   #place() {
-    if (!this.#options.length) return;
+    if (!this.#options.length && !this.#said) return;
     const cursor = this.#cursor();
     if (cursor) placeBeside(this.#list, cursor);
   }
@@ -141,7 +165,16 @@ export class Options {
   /** Answers whether the key was for the list. */
   #key({ key, altKey, ctrlKey, metaKey, shiftKey }) {
     const { length } = this.#options;
-    if (!length || altKey || ctrlKey || metaKey || shiftKey) return false;
+    if (!length && !this.#said || altKey || ctrlKey || metaKey || shiftKey) return false;
+    if (this.#said) {
+      if (key === "Escape") this.#shut();
+      else if (key === "Enter" || key === "Tab") {
+        const { plugin } = this.#asked;
+        this.close();
+        this.#write(() => this.#note.pair(plugin, LEAVES));
+      } else return false;
+      return true;
+    }
     if (key === "ArrowDown") this.#select((this.#at + 1) % length);
     else if (key === "ArrowUp") this.#select((this.#at + length - 1) % length);
     else if (key === "Enter" || key === "Tab") this.#choose(this.#at);
@@ -157,10 +190,11 @@ export class Options {
   }
 
   #choose(at) {
-    const { insert } = this.#options[at] ?? {};
+    const { insert, post } = this.#options[at] ?? {};
     if (insert === undefined) return;
     const { plugin } = this.#asked;
     this.#shut();
     this.#write(() => this.#note.choose(plugin, insert));
+    if (post) ask(this.#request, post, "POST").catch(() => {});
   }
 }

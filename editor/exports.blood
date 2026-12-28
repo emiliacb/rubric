@@ -58,12 +58,29 @@ priv fn unit_of(unit: u32) -> rubric.Unit {
 @export("rubric_insert")
 pub fn insert(note: u64, text: [u8], mut out: [u32]) -> u32 {
     let .Some(added) = rubric.clean(text) else { return REFUSED }
-    act(note, mut out) { mut n => n.insert(added) }
+    act(note, mut out) { mut n => markdown.insert(mut n, added) }
 }
 
 /// Does what the Enter key does.
 @export("rubric_enter")
 pub fn enter(note: u64, mut out: [u32]) -> u32 { act(note, mut out) { mut n => n.enter(markdown.finder()) } }
+
+/// Gives a style to what is selected, or takes it away if all of it has it. `what` is one of `rubric_styles`, or "text" for no heading.
+@export("rubric_format")
+pub fn format(note: u64, what: [u8], mut out: [u32]) -> u32 {
+    let name = std.text.from_utf8_slice(what) catch { std.Malformed => return REFUSED }
+    act(note, mut out) { mut n => markdown.format(mut n, name) }
+}
+
+/// Fills the first number of `out` with the styles of what is selected.
+@export("rubric_now")
+pub fn now(note: u64, mut out: [u32]) -> u32 {
+    if out.is_empty() { return REFUSED }
+    let .Some(n) = std.hot.try_box_take<rubric.Note>(note) else { return 0 }
+    out[0] = markdown.styles_at(n)
+    let _ = std.hot.try_box_put<rubric.Note>(note, move n)
+    DONE
+}
 
 /// Writes the text where the one from `from` to `to` was. It is undone alone, and the selection comes back as it was.
 @export("rubric_replace")
@@ -99,10 +116,16 @@ pub fn redo(note: u64, mut out: [u32]) -> u32 { act(note, mut out) { mut n => .S
 
 /// Fills `out` with how `count` lines look from `first` on, as `Note.look_into` says, and answers how many numbers that is. If they do not fit it writes none.
 @export("rubric_look")
-pub fn look(note: u64, first: u32, count: u32, from: u32, to: u32, mut out: [u32]) -> u32 {
+pub fn look(note: u64, first: u32, count: u32, from: u32, to: u32, mut out: [u32]) -> u32 { look_with(note, first, count, from, to, markdown.finder(), mut out) }
+
+/// As `rubric_look`, for who draws the cells of a table: what is between them never shows.
+@export("rubric_look_in_cells")
+pub fn look_in_cells(note: u64, first: u32, count: u32, from: u32, to: u32, mut out: [u32]) -> u32 { look_with(note, first, count, from, to, markdown.finder_of_cells(), mut out) }
+
+priv fn look_with(note: u64, first: u32, count: u32, from: u32, to: u32, finder: rubric.Finder, mut out: [u32]) -> u32 {
     let numbers: Vec<u32> = []
     let .Some(n) = std.hot.try_box_take<rubric.Note>(note) else { return 0 }
-    n.look_into(first.to_u64(), count.to_u64(), from.to_u64(), to.to_u64(), markdown.finder(), mut numbers)
+    n.look_into(first.to_u64(), count.to_u64(), from.to_u64(), to.to_u64(), finder, mut numbers)
     let _ = std.hot.try_box_put<rubric.Note>(note, move n)
     if numbers.len() <= out.len() { let _ = std.slice.copy_from(mut out, numbers.view_of()) }
     numbers.len().to_u32()
@@ -135,11 +158,17 @@ priv fn write_into(mut out: [u8], text: [u8]) -> u32 {
     text.len().to_u32()
 }
 
-/// Fills `out` with the path that the plugin of a manifest is asked where the cursor is, and answers its bytes. If they do not fit it writes none, and 0 is no question.
+/// Does what a key does beside what a manifest starts and ends, as `Note.pair` says. It is `REFUSED` if the key is as any other one, and in a code.
+@export("rubric_pair")
+pub fn pair(note: u64, key: u32, manifest: [u8], mut out: [u32]) -> u32 {
+    act(note, mut out) { mut n => if markdown.is_code(n) { .None } else { n.pair(key, manifest) } }
+}
+
+/// Fills `out` with the path that the plugin of a manifest is asked where the cursor is, and answers its bytes. If they do not fit it writes none, and 0 is no question, as in a code.
 @export("rubric_question")
 pub fn question(note: u64, manifest: [u8], mut out: [u8]) -> u32 {
     let .Some(n) = std.hot.try_box_take<rubric.Note>(note) else { return 0 }
-    let path = n.question(manifest)
+    let path: Option<std.bytes.Bytes> = if markdown.is_code(n) { .None } else { n.question(manifest) }
     let _ = std.hot.try_box_put<rubric.Note>(note, move n)
     let .Some(asked) = path else { return 0 }
     write_into(mut out, asked.view_of())
@@ -166,7 +195,54 @@ pub fn options(answer: [u8]) -> u32 {
 @export("rubric_choose")
 pub fn choose(note: u64, manifest: [u8], chosen: [u8], mut out: [u32]) -> u32 {
     let .Some(added) = rubric.clean(chosen) else { return REFUSED }
-    act(note, mut out) { mut n => n.choose(manifest, added) }
+    act(note, mut out) { mut n => n.choose(manifest, markdown.for_cell(n, added)) }
+}
+
+// ─── A table whose cells are drawn ───────────────────────────────────────────
+
+/// As `rubric_insert`, but in a table what is written stays in the cell of the cursor.
+@export("rubric_insert_in_cell")
+pub fn insert_in_cell(note: u64, text: [u8], mut out: [u32]) -> u32 {
+    let .Some(added) = rubric.clean(text) else { return REFUSED }
+    act(note, mut out) { mut n => markdown.insert_in_cell(mut n, added) }
+}
+
+/// As `rubric_erase`, but in a table only words go away.
+@export("rubric_erase_in_cell")
+pub fn erase_in_cell(note: u64, unit: u32, forward: bool, mut out: [u32]) -> u32 {
+    act(note, mut out) { mut n => markdown.erase_in_cell(mut n, unit_of(unit), forward) }
+}
+
+/// As `rubric_move`, but in a table it goes from one cell to the next one.
+@export("rubric_move_in_table")
+pub fn move_in_table(note: u64, unit: u32, forward: bool, extend: bool, mut out: [u32]) -> u32 {
+    act(note, mut out) { mut n => markdown.move_in_table(mut n, unit_of(unit), forward, extend) }
+}
+
+/// Puts in line the columns of the table of the cursor, as a part of the last edit. It is `REFUSED` where there is none.
+@export("rubric_align")
+pub fn align(note: u64, mut out: [u32]) -> u32 { act(note, mut out) { mut n => markdown.align(mut n) } }
+
+/// `what` is 0 for the next cell, 1 for the previous one, 2 for the one below, 3 and 4 to leave the table down and up, 5 and 6 to add a row and a column after the ones of the cursor, and 7 and 8 to remove them.
+@export("rubric_in_table")
+pub fn in_table(note: u64, what: u32, mut out: [u32]) -> u32 {
+    let does: markdown.InTable = match what { 0 => .Next, 1 => .Previous, 2 => .Below, 3 => .LeaveDown, 4 => .LeaveUp, 5 => .AddRow, 6 => .AddColumn, 7 => .RemoveRow, _ => .RemoveColumn }
+    act(note, mut out) { mut n => markdown.in_table(mut n, does) }
+}
+
+/// Goes to a cell of the row of a place, and writes it if the row has not so many. It is `REFUSED` where there is no row.
+@export("rubric_to_cell")
+pub fn to_cell(note: u64, at: u32, column: u32, mut out: [u32]) -> u32 { act(note, mut out) { mut n => markdown.to_cell(mut n, at.to_u64(), column.to_u64()) } }
+
+/// Fills `out` with where each cell of the line of a place is: where it starts, where its words start and end, and where it ends. It answers how many numbers that is, and if they do not fit it writes none.
+@export("rubric_cells")
+pub fn cells(note: u64, at: u32, mut out: [u32]) -> u32 {
+    let places: Vec<u64> = []
+    let .Some(n) = std.hot.try_box_take<rubric.Note>(note) else { return 0 }
+    markdown.cells_at(n, at.to_u64(), mut places)
+    let _ = std.hot.try_box_put<rubric.Note>(note, move n)
+    if places.len() <= out.len() { for i in 0..places.len() { out[i] = places[i].to_u32() } }
+    places.len().to_u32()
 }
 
 /// Keeps the place of the cursor for something that is written later with `rubric_settle`, and answers its number.

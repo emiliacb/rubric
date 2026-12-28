@@ -8,7 +8,7 @@ use rubric_window::options;
 use rubric_window::style::{Colors, Theme};
 use rune::rune_json::{Value, parse_owned};
 use rune::tooling::{HeadlessStepper, HeadlessStepperConfig};
-use rune::{App, AppSpec, ClipboardContent, ClipboardImage, Cx, El, ImageCache, Ime, Key, KeyEvent, Mods, PhysicalInput, ScrollSpec, Tx};
+use rune::{App, AppSpec, ClipboardContent, ClipboardImage, Cursor, Cx, El, ImageCache, Ime, Key, KeyEvent, Mods, PhysicalInput, ScrollSpec, Tx};
 
 struct Ui {
     field: Field,
@@ -67,11 +67,14 @@ impl HasField for Ui {
         self.given.as_mut().unwrap().push((number, names.collect::<Vec<_>>().join(" ")));
     }
     fn request(&mut self, number: u64, method: &str, path: &str, body: &str, tx: &mut Tx) {
-        assert_eq!((method, body), ("GET", ""));
-        self.asked.push((number, path.into()));
+        assert_eq!(body, "");
+        self.asked.push((number, if method == "GET" { path.into() } else { format!("{method} {path}") }));
         if let Some(answer) = self.answer {
             options::answered(self, number, Some(answer), tx);
         }
+    }
+    fn drawn(&self, path: &str, _: bool) -> Option<El> {
+        path.ends_with("tall").then(|| rune::el().key("own").w_full().h(300.0).on_press(|ui: &mut Ui| ui.links.push("own".into())))
     }
 }
 
@@ -175,6 +178,7 @@ impl Person {
     /// Whether the list is seen.
     fn has_list(&mut self) -> bool {
         self.window.step_frame().unwrap();
+        assert_eq!(options::is_seen(&self.window.state_mut().field), self.window.runtime_mut().find("rubric-list").is_some());
         self.window.runtime_mut().find("rubric-options").is_some()
     }
 
@@ -439,7 +443,7 @@ fn the_rows_of_a_table_that_start_with_no_pipe_have_the_same_columns() {
     person.window.state_mut().field = Field::new("note", text, markdown::style);
     person.window.update(|_, tx| tx.blur());
     person.picture("window-table-pipes.png");
-    for (y, word) in [(33.0, "two"), (87.0, "b\n"), (114.0, "d|")] {
+    for (y, word) in [(36.0, "two"), (68.0, "b\n"), (100.0, "d|")] {
         person.window.state_mut().field.note.select(0, 0);
         person.window.update(|_, tx| tx.blur());
         person.window.step_frames(3).unwrap();
@@ -458,21 +462,157 @@ fn a_table_has_its_columns_in_line() {
     person.window.step_frames(3).unwrap();
     person.picture("window-table.png");
     // The same side is the first letter of the second column in each line.
-    for (y, word) in [(33.0, "What"), (87.0, "`code"), (114.0, "A very"), (168.0, "y |")] {
+    for (y, word) in [(36.0, "What"), (68.0, "`code"), (128.0, "A very"), (187.0, "y |")] {
         person.window.state_mut().field.note.select(0, 0);
-        person.press_at(170.0, y, 1);
+        person.press_at(148.0, y, 1);
         let at = person.note().2;
         assert!(text[at..].starts_with(word), "{word}: {at}");
         person.window.update(|_, tx| tx.blur());
         person.window.step_frames(3).unwrap();
     }
-    person.press_at(280.0, 87.0, 1);
+    person.press_at(257.0, 68.0, 1);
     assert_eq!(person.window.state_mut().links, ["https://a.b"]);
-    // Down from the line above goes in the table, and shows it as it is written.
-    person.press_at(100.0, 220.0, 1);
+    // Up from the line below goes in the table, in the same column, and the table stays.
+    person.press_at(25.0, 244.0, 1);
+    for _ in 0..3 {
+        person.key("up");
+    }
+    assert!(text[person.note().2..].starts_with("| A very"), "{}", &text[person.note().2..]);
+}
+
+/// The text with "^" where the cursor is.
+fn marked(person: &mut Person) -> String {
+    let (mut text, _, head) = person.note();
+    text.insert(head, '^');
+    text
+}
+
+#[test]
+fn an_empty_table_is_written_in_and_its_columns_stay_lined_up() {
+    let mut person = Person::new("");
+    person.window.update(|ui, tx| {
+        field::format(ui, "table", tx);
+    });
+    person.window.step_frames(2).unwrap();
+    person.picture("window-table-empty.png");
+    assert_eq!(marked(&mut person), "| ^    |     |\n| --- | --- |\n|     |     |\n");
+    person.write("Name");
+    assert_eq!(marked(&mut person), "| Name^ |     |\n| ---- | --- |\n|      |     |\n");
+    person.key("tab");
+    person.write("a|b 漢字");
+    assert_eq!(marked(&mut person), "| Name | a\\|b 漢字^ |\n| ---- | --------- |\n|      |           |\n");
+    person.key("tab");
+    person.write("x");
+    person.key("shift+tab");
+    assert_eq!(marked(&mut person), "| Name | a\\|b 漢字^ |\n| ---- | --------- |\n| x    |           |\n");
+    // Enter goes below, and makes a row after the last one.
+    person.key("enter");
+    person.key("enter");
+    person.write("z");
+    assert_eq!(marked(&mut person), "| Name | a\\|b 漢字 |\n| ---- | --------- |\n| x    |           |\n|      | z^         |\n");
+    person.key("tab");
+    person.write("end");
+    assert!(marked(&mut person).ends_with("| z         |\n| end^  |           |\n"), "{}", marked(&mut person));
+    person.picture("window-table-written.png");
+    person.press_at(120.0, 68.0, 1);
+    person.write("q");
+    assert!(marked(&mut person).contains("\n| x    | q^ "), "{}", marked(&mut person));
+}
+
+#[test]
+fn the_keys_of_a_table_stay_in_its_cells_and_leave_it_by_its_edges() {
+    let table = "| ab  | c   |\n| --- | --- |\n| d   |     |";
+    let mut person = Person::new(table);
+    person.window.state_mut().field.note.select(2, 2);
+    for (key, seen) in [("right", "| a^b"), ("right", "| ab^  |"), ("right", "| ^c"), ("right", "| c^"), ("right", "| ^d"), ("left", "| c^"), ("left", "| ^c"), ("left", "| ab^"), ("end", "| ab^"), ("home", "| ^ab"), ("down", "| ^d"), ("up", "| ^ab")] {
+        person.key(key);
+        assert!(marked(&mut person).contains(seen), "{key} {seen}: {}", marked(&mut person));
+    }
+    person.key("backspace");
+    assert_eq!(person.note().0, table);
     person.key("up");
-    person.key("up");
-    assert!(text[..person.note().2].ends_with("| x | y |") || text[..person.note().2].ends_with("| x"));
+    assert_eq!(marked(&mut person), format!("^\n{table}"));
+    person.key("down");
+    person.key("down");
+    person.key("down");
+    assert_eq!(marked(&mut person), format!("\n{table}\n^"));
+    person.write("after");
+    assert_eq!(person.note().0, format!("\n{table}\n\nafter"));
+    for _ in 0..6 {
+        person.key("left");
+    }
+    person.key("backspace");
+    assert_eq!(marked(&mut person), "\n| ab  | c   |\n| --- | --- |\n| d   | ^    |\n\nafter");
+}
+
+#[test]
+fn what_is_written_in_a_table_is_undone_a_word_at_a_time() {
+    let table = "|a|b|\n|-|-|\n|||";
+    let mut person = Person::new(table);
+    person.window.state_mut().field.note.select(2, 2);
+    person.write("long word");
+    assert_eq!(marked(&mut person), "| along word^ | b   |\n| ---------- | --- |\n|            |     |");
+    person.key("cmd+z");
+    assert_eq!(marked(&mut person), "| along^ | b   |\n| ----- | --- |\n|       |     |");
+    person.key("cmd+z");
+    assert_eq!(person.note().0, table);
+}
+
+#[test]
+fn a_cell_that_a_row_lacks_is_written_when_it_is_pressed() {
+    let mut person = Person::new("| one | two |\n|---|---|\n| c |\n\nend");
+    person.press_at(100.0, 68.0, 1);
+    assert_eq!(marked(&mut person), "| one | two |\n| --- | --- |\n| c   | ^    |\n\nend");
+    person.write("x");
+    person.key("cmd+z");
+    person.key("cmd+z");
+    assert_eq!(person.note().0, "| one | two |\n|---|---|\n| c |\n\nend");
+}
+
+#[test]
+fn the_buttons_of_a_table_add_and_remove_a_row_and_a_column() {
+    let mut person = Person::new("above\n\n| a | b |\n| --- | --- |\n| c | d |\n\nend");
+    person.window.state_mut().field.theme.padding = 60.0;
+    person.window.update(|_, _| {});
+    person.window.step_frames(2).unwrap();
+    let move_to = |person: &mut Person, x: f32, y: f32| {
+        person.window.runtime_mut().pointer_move(x, y);
+        person.window.step_frames(2).unwrap();
+    };
+    let press = |person: &mut Person, says: &str| {
+        let (x, y) = person.window.runtime_mut().find(says).unwrap_or_else(|| panic!("no {says}"));
+        person.press_at(x, y, 1);
+    };
+    assert!(person.window.runtime_mut().find("Remove this row").is_none());
+    move_to(&mut person, 80.0, 162.0);
+    person.picture("window-table-buttons.png");
+    press(&mut person, "Add a row below this one");
+    assert_eq!(marked(&mut person), "above\n\n| a   | b   |\n| --- | --- |\n| c   | d   |\n| ^    |     |\n\nend");
+    press(&mut person, "Remove this row");
+    assert_eq!(marked(&mut person), "above\n\n| a   | b   |\n| --- | --- |\n| ^c   | d   |\n\nend");
+    press(&mut person, "Add a column after this one");
+    assert_eq!(marked(&mut person), "above\n\n| a   |     | b   |\n| --- | --- | --- |\n| c   | ^    | d   |\n\nend");
+    person.write("x");
+    assert!(person.window.runtime_mut().find("Remove this row").is_none());
+    move_to(&mut person, 500.0, 300.0);
+    move_to(&mut person, 200.0, 162.0);
+    press(&mut person, "Remove this column");
+    assert_eq!(marked(&mut person), "above\n\n| a   |     |\n| --- | --- |\n| c   | ^x   |\n\nend");
+    move_to(&mut person, 500.0, 300.0);
+    assert!(person.window.runtime_mut().find("Remove this row").is_none());
+}
+
+#[test]
+fn a_selection_over_cells_takes_their_words_and_not_the_table() {
+    let mut person = Person::new("| one | two |\n| --- | --- |\n| 3   | 4   |");
+    person.window.state_mut().field.note.select(3, 31);
+    person.write("x");
+    assert_eq!(marked(&mut person), "| ox^  |     |\n| --- | --- |\n|     | 4   |");
+    person.compose(&["に".into(), "にほん".into(), "日本|".into()]);
+    assert_eq!(person.note().0, "| ox日本\\| |     |\n| -------- | --- |\n|          | 4   |");
+    person.copy(ClipboardContent::new("p|q\nr"));
+    person.key("cmd+v");
+    assert!(person.note().0.starts_with("| ox日本\\|p\\|q r |"), "{}", person.note().0);
 }
 
 #[test]
@@ -534,13 +674,64 @@ fn a_link_is_completed_with_what_a_plugin_answers() {
     assert_eq!(person.note(), ("a [[Three]]".into(), 11, 11));
     assert!(!person.has_list());
     person.key("cmd+z");
-    assert_eq!(person.note().0, "a [[tw o");
+    assert_eq!(person.note().0, "a [[tw o]]");
     // The mouse chooses too, and the field keeps the keys.
     person.answer(5, Some(all));
     let (x, y) = person.window.runtime_mut().find("rubric-options/0").unwrap();
     person.press_at(x, y, 1);
     person.write(" b");
     assert_eq!(person.note().0, "a [[two]] b");
+}
+
+#[test]
+fn an_option_that_is_chosen_can_ask_its_plugin_to_do_something() {
+    let mut person = person_with_links("");
+    person.write("[[a");
+    person.answer(1, Some(r#"[{ "title": "Ann" }, { "title": "Ana", "post": "/links/make?of=ana" }]"#));
+    person.key("down");
+    person.key("enter");
+    assert_eq!((person.note().0, person.window.state_mut().asked[2].1.as_str()), ("[[Ana]]".into(), "POST /links/make?of=ana"));
+    person.answer(2, Some(r#"[{ "title": "of no question" }]"#));
+    assert!(!person.has_list());
+    person.write(" [[b");
+    person.answer(4, Some(r#"[{ "title": "b", "post": 7 }]"#));
+    assert!(!person.has_list());
+}
+
+#[test]
+fn a_link_closes_itself_and_its_end_is_gone_over_and_erased() {
+    let mut person = person_with_links("");
+    person.write("a [[");
+    assert_eq!(person.note(), ("a [[]]".into(), 4, 4));
+    person.key("backspace");
+    assert_eq!(person.note(), ("a ".into(), 2, 2));
+    person.write("[[b]] c");
+    assert_eq!(person.note().0, "a [[b]] c");
+}
+
+#[test]
+fn a_list_waits_for_its_answer_and_an_answer_can_only_say_something() {
+    let mut person = person_with_links("");
+    person.write("[[a");
+    person.answer(1, Some(r##"{ "options": [{ "title": "Ann", "text": "People" }, { "title": "Ana" }], "help": "# for a part, | for the text that is shown" }"##));
+    person.picture("window-help.png");
+    // The list of before is seen until the next one comes, and Enter is for that one.
+    person.write("n");
+    assert!(person.has_list());
+    person.key("enter");
+    assert_eq!(person.note().0, "[[an]]");
+    person.answer(2, Some(r#"[{ "title": "Ann" }]"#));
+    assert_eq!((person.note().0, person.has_list()), ("[[Ann]]".into(), false));
+    person.key("left");
+    person.key("left");
+    person.write("|b");
+    person.answer(4, Some(r#"{ "title": "Text shown", "text": "Ann" }"#));
+    person.window.step_frames(2).unwrap();
+    assert!(person.window.runtime_mut().find("rubric-said").is_some());
+    person.picture("window-said.png");
+    person.key("enter");
+    assert_eq!(person.note(), ("[[Ann|b]]".into(), 9, 9));
+    assert!(person.window.runtime_mut().find("rubric-said").is_none());
 }
 
 #[test]
@@ -566,7 +757,7 @@ fn an_answer_that_is_late_wrong_or_never_comes_changes_nothing() {
     person.write("f");
     assert_eq!(person.window.state_mut().asked.len(), 16);
     person.key("enter");
-    assert_eq!(person.note().0, format!("[[ab{}def\n", "c".repeat(11)));
+    assert_eq!(person.note().0, format!("[[ab{}def\n]]", "c".repeat(11)));
     assert!(options::add_plugin(&mut person.window.state_mut().field, "{}").is_err());
     let why = options::add_plugin(&mut person.window.state_mut().field, r#"{ "name": "x", "address": "x" }"#);
     assert_eq!(why.unwrap_err(), "its address does not start with / or https://");
@@ -593,7 +784,7 @@ fn an_app_can_answer_at_once() {
     assert!(!person.has_list());
 }
 
-const CARDS: &str = r#"{ "name": "cards", "address": "/cards", "card": [{ "starts": "[[", "route": "GET /note?of=" }, { "starts": "https://", "route": "GET /page?of=" }] }"#;
+const CARDS: &str = r#"{ "name": "cards", "address": "/cards", "card": [{ "starts": "[[", "route": "GET /note?of=" }, { "starts": "![[", "route": "GET /note?of=" }, { "starts": "https://", "route": "GET /page?of=" }] }"#;
 
 fn person_with_cards(text: &str) -> Person {
     let mut person = Person::new(text);
@@ -624,7 +815,7 @@ impl Person {
 
 #[test]
 fn a_link_that_is_alone_in_its_line_has_a_card_below_it() {
-    let text = "[[a b]]\nand [[c]]\n  https://x.org/é  \n[[none]]\n[[bad]]\n![p](https://x.org/1.png)\nend";
+    let text = "[[a b]]\nand [[c]]\n  <https://x.org/é>  \n[[none]]\n[[bad]]\n![p](no.png)\nend";
     let mut person = person_with_cards(text);
     assert_eq!(person.paths(), ["/cards/note?of=a%20b", "/cards/page?of=https%3A%2F%2Fx.org%2F%C3%A9", "/cards/note?of=none", "/cards/note?of=bad"]);
     let before: Vec<_> = (0..7).map(|line| person.middle_of(line)).collect();
@@ -652,6 +843,54 @@ fn a_link_that_is_alone_in_its_line_has_a_card_below_it() {
 }
 
 #[test]
+fn a_picture_that_the_app_has_not_is_the_card_or_the_picture_that_a_plugin_says() {
+    let text = "![a page](https://x.org/a)\n![a photo](https://x.org/b)\n![gone](https://x.org/c)\n[a link](https://y.org) https://z.org\nend";
+    let mut person = person_with_cards(text);
+    let paths = ["a", "b", "c"].map(|name| format!("/cards/page?of=https%3A%2F%2Fx.org%2F{name}"));
+    assert_eq!(person.paths(), paths);
+    let before = person.middle_of(4);
+    person.answer(0, Some(r#"{ "title": "A page", "text": "said" }"#));
+    assert_eq!(person.middle_of(4), before);
+    person.answer(1, Some(r#"{ "title": "A photo", "picture": "16-9.png", "isPicture": true, "width": 320, "height": 180 }"#));
+    person.answer(2, Some("null"));
+    assert_eq!(paths.map(|path| person.has_card(&path)), [true, false, false]);
+    person.picture("window-previews.png");
+    let (x, y) = person.window.runtime_mut().find("card /cards/page?of=https%3A%2F%2Fx.org%2Fa").unwrap();
+    person.press_at(x, y, 1);
+    assert_eq!(person.window.state_mut().links, ["https://x.org/a"]);
+    // Where the cursor is, it is seen as it is written, and its card stays.
+    person.window.update(|_, tx| tx.focus("note", false));
+    person.key("cmd+up");
+    assert!(person.has_card("/cards/page?of=https%3A%2F%2Fx.org%2Fa"));
+    person.key("down");
+    assert_eq!(person.note(), (text.into(), 27, 27));
+}
+
+#[test]
+fn a_note_that_is_shown_inside_of_another_one_is_drawn_by_the_app() {
+    let mut person = person_with_cards("a\n![[tall]]\nb\n![[other]]\nend");
+    assert_eq!(person.paths(), ["/cards/note?of=tall", "/cards/note?of=other"]);
+    let before = person.middle_of(2);
+    for at in [0, 1] {
+        person.answer(at, Some(r#"{ "title": "A note", "isDrawn": true }"#));
+    }
+    person.window.step_frames(2).unwrap();
+    assert!((person.middle_of(2) - before - (300.0 - 112.0)).abs() < 1.0);
+    assert_eq!(["tall", "other"].map(|name| person.has_card(&format!("/cards/note?of={name}"))), [false, true]);
+    let (x, y) = person.window.runtime_mut().find("own").unwrap();
+    person.press_at(x, y, 1);
+    assert_eq!(person.window.state_mut().links, ["own"]);
+    person.window.update(|_, tx| tx.focus("note", false));
+    person.key("cmd+up");
+    for (key, line) in [("down", 1), ("down", 2), ("up", 1), ("up", 0)] {
+        person.key(key);
+        person.window.step_frames(2).unwrap();
+        let head = person.note().2;
+        assert_eq!(person.window.state_mut().field.note.place_of(head).0, line, "{key}");
+    }
+}
+
+#[test]
 fn the_keys_go_past_a_card_and_an_address_is_not_asked_while_it_is_written() {
     let mut person = person_with_cards("[[a]]\nb");
     person.window.update(|_, tx| tx.focus("note", false));
@@ -660,7 +899,7 @@ fn the_keys_go_past_a_card_and_an_address_is_not_asked_while_it_is_written() {
         person.key(key);
         assert_eq!(person.note().2, head, "{key}");
     }
-    person.write("\nhttps://x.org/ab");
+    person.write("\n<https://x.org/ab>");
     person.window.step_frame().unwrap();
     assert_eq!(person.paths().len(), 1);
     person.key("up");
@@ -741,6 +980,63 @@ fn person_with_message() -> Person {
 }
 
 #[test]
+fn what_the_app_writes_in_a_field_can_be_undone() {
+    let mut person = person_with_message();
+    person.write("ñ hi @a there");
+    person.window.update(|ui, tx| ui.field.amend("ñ hi @ana there", 10, tx));
+    let now = |person: &mut Person| (person.window.state_mut().field.note.text(), person.window.state_mut().field.note.head, person.window.state_mut().changes);
+    let changes = "ñ hi @a there".chars().count();
+    assert_eq!(now(&mut person), ("ñ hi @ana there".into(), 10, changes));
+    person.key("cmd+z");
+    assert_eq!(now(&mut person).0, "ñ hi @a there");
+}
+
+#[test]
+fn a_style_is_given_to_what_is_selected_and_says_that_it_is_on() {
+    let mut person = person_with_message();
+    person.write("one two");
+    assert!(person.window.state_mut().field.selected_at().is_none());
+    person.key("alt+shift+left");
+    person.window.update(|ui, tx| { field::format(ui, "bold", tx); });
+    let field = &person.window.state_mut().field;
+    assert_eq!((field.note.text(), field.now().collect::<Vec<_>>()), ("one **two**".into(), vec!["bold"]));
+    person.key("cmd+z");
+    assert_eq!(person.window.state_mut().field.note.text(), "one two");
+}
+
+#[test]
+fn it_says_where_what_is_selected_starts() {
+    let mut person = person_with_message();
+    person.write("one two\nthree four");
+    let end = person.window.runtime_mut().find("cursor").unwrap();
+    person.key("cmd+up");
+    let start = person.window.runtime_mut().find("cursor").unwrap();
+    person.key("cmd+shift+down");
+    let down = person.window.state_mut().field.selected_at().unwrap();
+    let middle = down[1] + down[3] / 2.0;
+    person.key("cmd+shift+up");
+    assert!(person.window.state_mut().field.selected_at().is_none());
+    person.key("cmd+down");
+    person.key("cmd+shift+up");
+    let up = person.window.state_mut().field.selected_at().unwrap();
+    assert!(middle < end.1 && (middle - start.1).abs() < 1.0 && (down[0] - start.0).abs() < 1.0, "{down:?} {start:?}");
+    assert_eq!(up, down);
+}
+
+#[test]
+fn a_press_on_a_link_puts_the_cursor_where_links_are_not_opened() {
+    let mut person = person_with_message();
+    person.window.state_mut().field.opens_links = false;
+    person.write("see https://a.example/there now");
+    let (x, y) = person.window.runtime_mut().find("cursor").unwrap();
+    person.window.runtime_mut().pointer_down(x - 100.0, y);
+    person.window.runtime_mut().pointer_up(x - 100.0, y);
+    person.window.step_frames(2).unwrap();
+    assert!(person.window.state_mut().links.is_empty());
+    assert!((5..27).contains(&person.window.state_mut().field.note.head));
+}
+
+#[test]
 fn a_field_grows_from_one_line_up_to_a_limit() {
     let mut person = person_with_message();
     let height = |person: &mut Person| person.window.runtime_mut().find("place").unwrap().1 * 2.0;
@@ -814,10 +1110,10 @@ fn the_app_can_take_enter_and_what_was_sent_does_not_come_back() {
     person.window.step_frame().unwrap();
     assert_eq!(person.note().0, "@に");
     assert!(person.has_list());
-    // The list of another question is not for this one, also if its answer never comes.
+    // The list of another question is seen until this one is answered, and if that never comes the key is for the app.
     person.window.state_mut().answer = None;
     person.write("b");
-    assert!(!person.has_list());
+    person.window.step_frames(6 * 60).unwrap();
     person.key("enter");
     assert_eq!(person.window.state_mut().sent.last().unwrap(), "@にb");
 }
@@ -1003,6 +1299,62 @@ fn a_link_is_told_when_it_is_pressed() {
 }
 
 #[test]
+fn a_link_has_a_hand_and_a_line_while_the_mouse_is_over_it() {
+    let mut person = Person::new("x\none [two](https://a.b) three\n[[a page|four]]");
+    let mut rest = |x: f32, y: f32| {
+        person.window.runtime_mut().pointer_move(x, y);
+        person.window.step_frames(2).unwrap();
+        person.window.runtime_mut().cursor()
+    };
+    assert_eq!(rest(66.0, 60.0), Cursor::Pointer);
+    assert_ne!(rest(300.0, 60.0), Cursor::Pointer);
+    assert_eq!(rest(36.0, 87.0), Cursor::Pointer);
+    person.window.update(|ui, _| { ui.field.missing.insert("a page".into(), "Not there".into()); });
+    person.window.step_frames(120).unwrap();
+    assert_eq!(person.window.runtime_mut().help_tooltip().map(|(says, _)| says), Some("Not there"));
+    person.picture("window-link.png");
+    // With the cursor in it a press does not open it.
+    person.window.state_mut().field.note.select(35, 35);
+    person.window.update(|_, _| {});
+    person.window.step_frames(2).unwrap();
+    assert_ne!(person.window.runtime_mut().cursor(), Cursor::Pointer);
+}
+
+#[test]
+fn a_code_is_copied_with_the_button_that_the_mouse_shows() {
+    let mut person = Person::new("one\n```js\n  a();\n\n~~~\n```\n```\nb\n```\n> ```\n> c\n\n- ```\n    d\n  e\n  ```\n```\n\n```");
+    let find = |person: &mut Person, line: usize| {
+        let id = person.window.state_mut().field.note.lines[line].id;
+        person.window.runtime_mut().find(&format!("copy {id}"))
+    };
+    for (over, first, code) in [(2, 1, "  a();\n\n~~~"), (5, 1, "  a();\n\n~~~"), (6, 6, "b"), (8, 6, "b"), (10, 9, "c"), (13, 12, "  d\ne")] {
+        let y = person.middle_of(over);
+        person.window.runtime_mut().pointer_move(400.0, y);
+        person.window.step_frames(2).unwrap();
+        let (x, y) = find(&mut person, first).unwrap_or_else(|| panic!("no button for {over}"));
+        assert!(x > 740.0, "{x}");
+        person.press_at(x, y, 1);
+        person.window.update(|_, tx| tx.read_clipboard(|ui: &mut Ui, content, _| ui.sent.push(content.text().into())));
+        person.window.step_frames(2).unwrap();
+        assert_eq!(person.window.state_mut().sent.last().map(String::as_str), Some(code));
+    }
+    person.picture("window-code.png");
+    let says = |person: &mut Person| person.window.runtime_mut().accessibility_json().to_string().contains("Copied");
+    assert!(says(&mut person));
+    person.window.runtime_mut().advance_wall_time(std::time::Duration::from_secs(3));
+    person.window.step_frames(2).unwrap();
+    assert!(!says(&mut person));
+    // Out of a code, in one without words, and where the marks are always seen.
+    for (line, shows_marks) in [(0, false), (17, false), (2, true)] {
+        person.window.state_mut().field.shows_marks = shows_marks;
+        let y = person.middle_of(line);
+        person.window.runtime_mut().pointer_move(400.0, y);
+        person.window.step_frames(2).unwrap();
+        assert!((0..19).all(|first| find(&mut person, first).is_none()), "{line}");
+    }
+}
+
+#[test]
 fn marks_wait_for_the_mouse_to_be_left() {
     let mut person = Person::new("x\none **two** three\n- [ ] four");
     let hidden = "x\none two three\n four";
@@ -1034,5 +1386,40 @@ fn markdown_is_seen_light_and_dark() {
         person.picture(&format!("window-{name}-cursor.png"));
         person.window.update(|_, tx| tx.blur());
         person.picture(&format!("window-{name}.png"));
+    }
+}
+
+#[test]
+fn down_over_a_cell_that_is_missing_goes_to_the_last_one_of_the_row() {
+    let mut person = Person::new("|a|b|c|\n|-|-|-|\n|d|e|\n|f|g|h|");
+    person.window.update(|ui, _| ui.field.note.select(5, 5));
+    person.window.step_frames(2).unwrap();
+    person.key("down");
+    assert_eq!(marked(&mut person), "|a|b|c|\n|-|-|-|\n|d|^e|\n|f|g|h|");
+}
+
+#[test]
+fn a_table_that_does_not_fit_scrolls_with_its_cursor() {
+    let row = |word: &str| format!("|{}", format!(" {word} |").repeat(14));
+    let text = [row("alongword"), row("---"), row("some"), row("other"), String::new(), "end".into()].join("\n");
+    let mut person = Person::new(&text);
+    person.window.step_frames(3).unwrap();
+    person.picture("window-table-wide.png");
+    let at = text.find("some").unwrap();
+    person.window.update(|ui, _| ui.field.note.select(at, at));
+    for _ in 0..13 {
+        person.key("tab");
+    }
+    person.window.step_frames(3).unwrap();
+    person.picture("window-table-slid.png");
+    person.write("x");
+    person.window.step_frames(3).unwrap();
+    // The last column is in the window now, in every row, also the ones that were drawn again.
+    for (y, word) in [(36.0, "alongword |\n| ---"), (68.0, "some"), (100.0, "other")] {
+        person.press_at(740.0, y, 1);
+        person.window.step_frames(2).unwrap();
+        let (text, _, at) = person.note();
+        let line = text[at..].split('\n').next().unwrap();
+        assert!(line.matches('|').count() <= 2, "{word}: {line}");
     }
 }

@@ -1,0 +1,495 @@
+/// What the keys and the buttons do in a table whose cells are drawn. The text of a table is written again after each edit, with its columns in line.
+namespace markdown
+
+/// The lines of a table. The second one is its rule.
+priv struct Table { rows: Vec<rubric.Row>, from: u64, to: u64 }
+
+/// A cell of a table, with the first line as row 0 and without the rule. From `from` to `to` are its words, in bytes of the text, and before `end` its blanks end.
+@derive(Copy) priv struct Spot { row: u64, column: u64, from: u64, to: u64, end: u64 }
+
+/// The words of a table. `sides` says for each column whether its rule has a ":" at the left and at the right.
+priv struct Grid { rows: Vec<Vec<str>>, sides: Vec<(bool, bool)> }
+
+/// A place in the words of a cell.
+@derive(Copy) priv struct Inside { row: u64, column: u64, at: u64 }
+
+/// A column is never narrower than the shortest rule.
+priv const NARROW: u64 = 3
+
+/// Where the letters start and end that take the place of two.
+priv const WIDE: [(u32, u32); 73] = [
+    (0x1100, 0x115f), (0x231a, 0x231b), (0x2329, 0x232a), (0x23e9, 0x23ec), (0x23f0, 0x23f0), (0x23f3, 0x23f3), (0x25fd, 0x25fe), (0x2614, 0x2615),
+    (0x2648, 0x2653), (0x267f, 0x267f), (0x2693, 0x2693), (0x26a1, 0x26a1), (0x26aa, 0x26ab), (0x26bd, 0x26be), (0x26c4, 0x26c5), (0x26ce, 0x26ce),
+    (0x26d4, 0x26d4), (0x26ea, 0x26ea), (0x26f2, 0x26f3), (0x26f5, 0x26f5), (0x26fa, 0x26fa), (0x26fd, 0x26fd), (0x2705, 0x2705), (0x270a, 0x270b),
+    (0x2728, 0x2728), (0x274c, 0x274c), (0x274e, 0x274e), (0x2753, 0x2755), (0x2757, 0x2757), (0x2795, 0x2797), (0x27b0, 0x27b0), (0x27bf, 0x27bf),
+    (0x2b1b, 0x2b1c), (0x2b50, 0x2b50), (0x2b55, 0x2b55), (0x2e80, 0x303e), (0x3041, 0x4dbf), (0x4e00, 0xa4cf), (0xa960, 0xa97f), (0xac00, 0xd7a3),
+    (0xf900, 0xfaff), (0xfe0f, 0xfe19), (0xfe30, 0xfe6f), (0xff00, 0xff60), (0xffe0, 0xffe6), (0x16fe0, 0x18dff), (0x1aff0, 0x1b2ff), (0x1f004, 0x1f004),
+    (0x1f0cf, 0x1f0cf), (0x1f18e, 0x1f18e), (0x1f191, 0x1f19a), (0x1f1e6, 0x1f320), (0x1f32d, 0x1f335), (0x1f337, 0x1f37c), (0x1f37e, 0x1f393), (0x1f3a0, 0x1f3ca),
+    (0x1f3cf, 0x1f3d3), (0x1f3e0, 0x1f3f0), (0x1f3f4, 0x1f3f4), (0x1f3f8, 0x1f43e), (0x1f440, 0x1f440), (0x1f442, 0x1f4fc), (0x1f4ff, 0x1f53d), (0x1f54b, 0x1f567),
+    (0x1f57a, 0x1f57a), (0x1f595, 0x1f596), (0x1f5a4, 0x1f5a4), (0x1f5fb, 0x1f64f), (0x1f680, 0x1f6d7), (0x1f6dc, 0x1f6fc), (0x1f7e0, 0x1f7f0), (0x1f90c, 0x1faff),
+    (0x20000, 0x3fffd),
+]
+
+priv fn is_wide(c: u32) -> bool {
+    if c < WIDE[0].0 { return false }
+    for (from, to) in WIDE { if c >= from && c <= to { return true } }
+    false
+}
+
+/// How many places a text takes where each letter has the same width, and one that is wide takes two.
+priv fn width_of(text: str) -> u64 {
+    let out: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let next = std.text.next_grapheme_bytes(text, at)
+        let size: u64 = 1
+        while at < next {
+            let letter = std.text.decode_char(text, at)
+            if is_wide(letter.c) { size = 2 }
+            at += letter.len
+        }
+        out += size
+    }
+    out
+}
+
+// ─── Where things are ────────────────────────────────────────────────────────
+
+/// The table that a place is in.
+priv fn table_at(n: rubric.Note, at: u64) -> Option<Table> {
+    let row = n.rows(at, at)[0]
+    let style = whole_style(n, row)
+    if style & TABLE == 0 { return .None }
+    while style & HEADER == 0 {
+        row = n.rows(row.from - 1, row.from - 1)[0]
+        style = whole_style(n, row)
+    }
+    let rows: Vec<rubric.Row> = [row]
+    while row.to < n.text.len() {
+        row = n.rows(row.to + 1, row.to + 1)[0]
+        if block(text_of(n, row), row.state).style & TABLE == 0 { break }
+        rows.push(row)
+    }
+    let (from, to) = (rows[0].from, rows[rows.len() - 1].to)
+    .Some(Table { rows: move rows, from, to })
+}
+
+priv fn count_of(t: Table) -> u64 { t.rows.len() - 1 }
+
+/// The line of a row, which goes past the rule.
+priv fn line_of(row: u64) -> u64 { if row == 0 { 0 } else { row + 1 } }
+
+priv fn spots_of(n: rubric.Note, t: Table, row: u64) -> Vec<Spot> { spots_in(n, t.rows[line_of(row)], row) }
+
+priv fn spots_in(n: rubric.Note, line: rubric.Row, row: u64) -> Vec<Spot> {
+    let text = text_of(n, line)
+    let out: Vec<Spot> = []
+    for cell in cells(text, after_blanks(text, 0)) {
+        let from = after_blanks(text, cell.from)
+        let to = cell.to
+        while to > from && is_blank(text.byte(to - 1)) { to -= 1 }
+        if from >= to {
+            from = std.num.min(cell.from + 1, cell.to)
+            to = from
+        }
+        out.push(Spot { row, column: out.len(), from: line.from + from, to: line.from + to, end: line.from + cell.to })
+    }
+    out
+}
+
+/// Pushes four places for each cell of a line: where it starts, where its words start and end, and where it ends. A line that is not a row of a table has none.
+pub fn cells_at(n: rubric.Note, at: u64, mut out: Vec<u64>) {
+    let line = n.rows(at, at)[0]
+    let style = whole_style(n, line)
+    if style & TABLE == 0 || style & RULE != 0 { return () }
+    let start = line.from + after_blanks(text_of(n, line), 0)
+    if start < line.to && n.text.byte(start) == '|' { start += 1 }
+    for spot in spots_in(n, line, 0) {
+        for place in [start, spot.from, spot.to, spot.end] { out.push(place) }
+        start = spot.end + 1
+    }
+}
+
+/// The cell of a place, or `.None` if it is in the rule.
+priv fn spot_at(n: rubric.Note, t: Table, at: u64) -> Option<Spot> {
+    for i in 0..t.rows.len() {
+        if at > t.rows[i].to { continue }
+        if i == 1 { return .None }
+        let all = spots_of(n, t, if i == 0 { 0 } else { i - 1 })
+        for spot in all { if at <= spot.end { return .Some(spot) } }
+        return .Some(all[all.len() - 1])
+    }
+    .None
+}
+
+/// The table and the cell of the cursor, if all that is selected is in that table.
+priv fn here(n: rubric.Note) -> Option<(Table, Spot)> {
+    let t = table_at(n, n.head) ?? return .None
+    if n.anchor < t.from || n.anchor > t.to { return .None }
+    let spot = spot_at(n, t, n.head) ?? return .None
+    .Some((move t, spot))
+}
+
+/// The nearest place of a cell where something can be written. A blank that was just written after its words is one.
+priv fn nearest(spot: Spot, at: u64) -> u64 { std.num.clamp(at, spot.from, if spot.from == spot.to { spot.to } else { spot.end }) }
+
+// ─── The text of a table ─────────────────────────────────────────────────────
+
+/// The words of all the cells. The one of `cursor` keeps the blanks before it, or a space between two words could not be written.
+priv fn grid_of(n: rubric.Note, t: Table, cursor: u64) -> Grid {
+    let rows: Vec<Vec<str>> = []
+    for row in 0..count_of(t) {
+        let words: Vec<str> = []
+        for spot in spots_of(n, t, row) {
+            let to = if spot.from < spot.to && cursor > spot.to && cursor <= spot.end { cursor } else { spot.to }
+            words.push(n.text.to_str_range(spot.from, to) ?? "")
+        }
+        rows.push(move words)
+    }
+    let rule = text_of(n, t.rows[1])
+    let sides: Vec<(bool, bool)> = []
+    for cell in cells(rule, after_blanks(rule, 0)) {
+        let to = cell.to
+        while is_blank(rule.byte(to - 1)) { to -= 1 }
+        sides.push((rule.byte(after_blanks(rule, cell.from)) == ':', rule.byte(to - 1) == ':'))
+    }
+    Grid { rows: move rows, sides: move sides }
+}
+
+/// The text of a grid, and where `places` are in it. A row can have more cells than the first one, which are kept.
+priv fn text_of_grid(g: Grid, line_break: u8, places: [Inside]) -> (std.bytes.Bytes, Vec<u64>) {
+    let widths: Vec<u64> = Vec.filled(g.sides.len(), NARROW)
+    for words in g.rows {
+        for column in 0..words.len() {
+            if column == widths.len() { widths.push(NARROW) }
+            widths[column] = std.num.max(widths[column], width_of(words[column]))
+        }
+    }
+    let out = std.bytes.Bytes.new()
+    let found: Vec<u64> = Vec.filled(places.len(), 0)
+    for row in 0..g.rows.len() {
+        if row > 0 { out.push_byte(line_break) }
+        let count = std.num.max(g.rows[row].len(), g.sides.len())
+        for column in 0..count {
+            out.push_str("| ")
+            for i in 0..places.len() { if places[i].row == row && places[i].column == column { found[i] = out.len() + places[i].at } }
+            let size: u64 = 0
+            if column < g.rows[row].len() {
+                out.push_str(g.rows[row][column])
+                size = width_of(g.rows[row][column])
+            }
+            for _ in size..widths[column] + 1 { out.push_byte(' ') }
+        }
+        out.push_byte('|')
+        if row > 0 { continue }
+        out.push_byte(line_break)
+        for column in 0..g.sides.len() {
+            let (left, right) = g.sides[column]
+            out.push_str(if left { "| :" } else { "| -" })
+            for _ in 2..widths[column] { out.push_byte('-') }
+            out.push_str(if right { ": " } else { "- " })
+        }
+        out.push_byte('|')
+    }
+    (move out, move found)
+}
+
+priv fn break_of(n: rubric.Note, t: Table) -> u8 { n.text.byte(t.rows[0].to) }
+
+/// Writes a grid where a table is, and leaves the cursor in a place of it.
+priv fn put_grid(mut n: rubric.Note, t: Table, g: Grid, place: Inside) -> Option<rubric.Change> {
+    let (out, found) = text_of_grid(g, break_of(n, t), [place])
+    write(mut n, t.from, t.to, out, Selected { from: found[0], to: found[0] })
+}
+
+/// Puts in line the columns of the table where the cursor is, as a part of the last edit. While the rule is being written it waits, and where a code has a "|": one that is not closed yet can have taken it from the next cell.
+pub fn align(mut n: rubric.Note) -> Option<rubric.Change> {
+    let (t, spot) = here(n) ?? return .None
+    let other = spot_at(n, t, n.anchor) ?? return .None
+    let own = text_of(n, t.rows[line_of(spot.row)])
+    if cut(own, after_blanks(own, 0), false).len() > cells(own, after_blanks(own, 0)).len() { return .None }
+    let g = grid_of(n, t, n.head)
+    let places: [Inside; 2] = [
+        Inside { row: other.row, column: other.column, at: nearest(other, n.anchor) - other.from },
+        Inside { row: spot.row, column: spot.column, at: nearest(spot, n.head) - spot.from },
+    ]
+    for place in mut places { place.at = std.num.min(place.at, g.rows[place.row][place.column].len()) }
+    let (out, found) = text_of_grid(g, break_of(n, t), places)
+    let (start, same) = same_ends(n, t.from, t.to, out)
+    let added = std.bytes.Bytes.new()
+    added.push_bytes(out.view_range(start, out.len() - same))
+    n.amend(t.from + start, t.to - same, added, t.from + found[0], t.from + found[1])
+}
+
+// ─── Writing ─────────────────────────────────────────────────────────────────
+
+/// How many "\" are together before `to`.
+priv fn slashes(text: [u8], to: u64) -> u64 {
+    let from = to
+    while from > 0 && text[from - 1] == '\\' { from -= 1 }
+    to - from
+}
+
+/// The text with each "|" escaped if the cursor is in a cell, where it would start another one.
+pub fn for_cell(n: rubric.Note, added: std.bytes.Bytes) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    let is_in_cell = here(n) is .Some(_)
+    for c in added.view_of() {
+        if is_in_cell && c == '|' && slashes(out.view_of(), out.len()) % 2 == 0 { out.push_byte('\\') }
+        out.push_byte(c)
+    }
+    out
+}
+
+/// Writes in the place of what is selected. In a table only the words of the cells go away, and what is written stays in its cell.
+pub fn insert_in_cell(mut n: rubric.Note, added: std.bytes.Bytes) -> Option<rubric.Change> {
+    let (t, _) = here(n) ?? return insert_below(mut n, added)
+    replace_in_cells(mut n, t, n.start(), n.end(), added, .Typed)
+}
+
+/// Words just below a table would be one more row, so a blank line goes before them.
+priv fn insert_below(mut n: rubric.Note, added: std.bytes.Bytes) -> Option<rubric.Change> {
+    let row = n.rows(n.start(), n.start())[0]
+    let text = added.view_of()
+    let is_below = n.anchor == n.head && row.state == ROW && is_empty(text_of(n, row))
+    if !is_below || after_blanks(text, 0) == text.len() || text[0] == '|' || has_break(text[..1]) { return insert(mut n, added) }
+    let out = std.bytes.Bytes.new()
+    out.push_byte('\n')
+    out.push_bytes(text)
+    n.insert(out)
+}
+
+/// What is between the cells from `from` to `to`.
+priv fn between_cells(n: rubric.Note, t: Table, from: u64, to: u64) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    let at = from
+    for row in 0..count_of(t) {
+        for spot in spots_of(n, t, row) {
+            if spot.to <= at || spot.from >= to { continue }
+            if spot.from > at { out.push_bytes(n.text.view_range(at, spot.from)) }
+            at = std.num.min(spot.to, to)
+        }
+    }
+    out.push_bytes(n.text.view_range(at, to))
+    out
+}
+
+priv fn replace_in_cells(mut n: rubric.Note, t: Table, start: u64, end: u64, added: std.bytes.Bytes, kind: rubric.Kind) -> Option<rubric.Change> {
+    let first = spot_at(n, t, start) ?? return .None
+    let last = spot_at(n, t, end) ?? return .None
+    let from = nearest(first, start)
+    let to = std.num.max(from, nearest(last, end))
+    let is_one = first.row == last.row && first.column == last.column
+    let kept = if is_one { std.bytes.Bytes.new() } else { between_cells(n, t, from, to) }
+    let out = std.bytes.Bytes.new()
+    let before = slashes(n.text.view_range(first.from, from), from - first.from)
+    let words = added.view_of()
+    let skipped = if from == first.from { after_blanks_and_breaks(words) } else { 0 }
+    for c in words[skipped..] {
+        let count = slashes(out.view_of(), out.len())
+        if count == out.len() { count += before }
+        if c == '|' && count % 2 == 0 { out.push_byte('\\') }
+        out.push_byte(if has_break([c]) { ' ' } else { c })
+    }
+    let cursor = from + out.len()
+    let open = slashes(out.view_of(), out.len())
+    if open == out.len() { open += before }
+    if !is_one {
+        if open % 2 == 1 { out.push_byte(' ') }
+        out.push_bytes(kept.view_of())
+        open = 0
+    }
+    let after = to
+    while after < last.to && n.text.byte(after) == '\\' { after += 1 }
+    let count = open + after - to
+    if after < last.to && n.text.byte(after) == '|' && count % 2 == 0 { out.push_byte('\\') }
+    if after >= last.to && count % 2 == 1 && after < n.text.len() && n.text.byte(after) == '|' { out.push_byte(' ') }
+    if out.is_empty() && from == to { return .Some(NOTHING) }
+    let is_typed = kind is .Typed && from == to && cursor == from + out.len()
+    if is_typed {
+        let _ = n.select(from, from)
+        return insert(mut n, out)
+    }
+    let change = n.replace(from, to, out, kind)
+    if n.head != cursor { let _ = n.select(cursor, cursor) }
+    change
+}
+
+priv fn after_blanks_and_breaks(text: [u8]) -> u64 {
+    let at: u64 = 0
+    while at < text.len() && (is_blank(text[at]) || has_break(text[at..at + 1])) { at += 1 }
+    at
+}
+
+/// Whether the line that is left when a line break goes away would be a row, or would break the table that it touches.
+priv fn joins_table(n: rubric.Note, at: u64, unit: rubric.Unit, forward: bool) -> bool {
+    let other = n.step(at, unit, forward)
+    if other == at { other = n.step(at, .Letter, forward) }
+    let rows = n.rows(std.num.min(at, other), std.num.max(at, other))
+    if rows.len() == 1 { return false }
+    let (above, below) = (rows[0], rows[rows.len() - 1])
+    let has_words = !is_empty(text_of(n, below))
+    // An empty line that goes away can be what keeps the words below it out of the table.
+    if !has_words && below.to < n.text.len() && !is_empty(text_of(n, n.rows(below.to + 1, below.to + 1)[0])) { return table_at(n, above.from) is .Some(_) }
+    if is_empty(text_of(n, above)) { return has_words && above.state == ROW }
+    has_words && (table_at(n, above.from) is .Some(_) || table_at(n, below.from) is .Some(_))
+}
+
+/// Erases as elsewhere, but nothing that is out of the cell of the cursor.
+pub fn erase_in_cell(mut n: rubric.Note, unit: rubric.Unit, forward: bool) -> Option<rubric.Change> {
+    let .Some((t, spot)) = here(n) else {
+        if n.anchor != n.head { return n.erase(unit, forward) }
+        // A word goes over a line break, and would take the bars of a table with it, or all of one that is empty.
+        let other = n.step(n.head, unit, forward)
+        let own = unit
+        for row in n.rows(std.num.min(n.head, other), std.num.max(n.head, other)) { if whole_style(n, row) & TABLE != 0 { own = .Letter } }
+        if !joins_table(n, n.head, own, forward) { return n.erase(own, forward) }
+        if !forward && is_empty(text_of(n, n.rows(n.head, n.head)[0])) {
+            n.move_by(own, false, false)
+            go_in(mut n, false, false)
+        }
+        return .Some(NOTHING)
+    }
+    if n.anchor != n.head { return replace_in_cells(mut n, t, n.start(), n.end(), std.bytes.Bytes.new(), .Other) }
+    let at = nearest(spot, n.head)
+    let other = std.num.clamp(n.step(at, unit, forward), spot.from, std.num.max(at, spot.to))
+    let (from, to) = if forward { (at, other) } else { (other, at) }
+    if from == to { return .Some(NOTHING) }
+    // A "|" goes away with what escapes it.
+    let text = n.text.view_of()
+    if text[from] == '|' && from > spot.from { from -= 1 }
+    if to < spot.to && text[to] == '|' && slashes(text[spot.from..to], to - spot.from) % 2 == 1 { to += 1 }
+    replace_in_cells(mut n, t, from, to, std.bytes.Bytes.new(), if forward { rubric.Kind.Other } else { rubric.Kind.Erased })
+}
+
+// ─── Moving ──────────────────────────────────────────────────────────────────
+
+/// Moves as elsewhere, and from an end of a cell to the next one. Out of the table there is always a line to go to.
+pub fn move_in_table(mut n: rubric.Note, unit: rubric.Unit, forward: bool, extend: bool) -> Option<rubric.Change> {
+    let leaves_selection = !extend && unit is .Letter && n.anchor != n.head
+    if unit is .All || leaves_selection || table_at(n, n.head) is .None {
+        n.move_by(unit, forward, extend)
+        if !(unit is .All) { go_in(mut n, forward, extend) }
+        return .Some(NOTHING)
+    }
+    let t = table_at(n, n.head) ?? return .None
+    let .Some(spot) = spot_at(n, t, n.head) else {
+        n.move_by(unit, forward, extend)
+        go_in(mut n, forward, extend)
+        return .Some(NOTHING)
+    }
+    let at = nearest(spot, n.head)
+    let is_at_end = if forward { at >= spot.to } else { at <= spot.from }
+    let to = at
+    if !is_at_end {
+        to = std.num.clamp(n.step(at, unit, forward), spot.from, std.num.max(at, spot.to))
+    } else if !(unit is .Line) {
+        let .Some(next) = next_cell(n, t, spot, forward) else { return leave(mut n, t, forward, extend) }
+        to = if forward { next.from } else { next.to }
+    }
+    let _ = n.select(if extend { n.anchor } else { to }, to)
+    .Some(NOTHING)
+}
+
+/// If the cursor came to a table it goes where something can be written.
+priv fn go_in(mut n: rubric.Note, forward: bool, extend: bool) {
+    let t = table_at(n, n.head) ?? return ()
+    let header = spots_of(n, t, 0)
+    let at = if spot_at(n, t, n.head) is .Some(spot) { std.num.clamp(n.head, spot.from, spot.to) } else if forward && count_of(t) > 1 { spots_of(n, t, 1)[0].from } else { header[header.len() - 1].to }
+    let _ = n.select(if extend { n.anchor } else { at }, at)
+}
+
+priv fn next_cell(n: rubric.Note, t: Table, spot: Spot, forward: bool) -> Option<Spot> {
+    let own = spots_of(n, t, spot.row)
+    if forward {
+        if spot.column + 1 < own.len() { return .Some(own[spot.column + 1]) }
+        return if spot.row + 1 < count_of(t) { .Some(spots_of(n, t, spot.row + 1)[0]) } else { .None }
+    }
+    if spot.column > 0 { return .Some(own[spot.column - 1]) }
+    if spot.row == 0 { return .None }
+    let above = spots_of(n, t, spot.row - 1)
+    .Some(above[above.len() - 1])
+}
+
+/// Goes to the line after the table or to the one before, which is written if the note ends there.
+priv fn leave(mut n: rubric.Note, t: Table, forward: bool, extend: bool) -> Option<rubric.Change> {
+    let is_edge = if forward { t.to == n.text.len() } else { t.from == 0 }
+    if is_edge && extend { return .Some(NOTHING) }
+    let change = NOTHING
+    if is_edge {
+        let added = std.bytes.Bytes.new()
+        added.push_byte('\n')
+        change = n.replace(if forward { t.to } else { 0 }, if forward { t.to } else { 0 }, added, .Other) ?? NOTHING
+    }
+    let at = if forward { t.to + 1 } else if is_edge { 0 } else { t.from - 1 }
+    let _ = n.select(if extend { n.anchor } else { at }, at)
+    .Some(change)
+}
+
+/// What a key or a button does in the table where the cursor is. `Below` and `Next` add a row after the last one.
+@derive(Copy) pub enum InTable { Next, Previous, Below, LeaveDown, LeaveUp, AddRow, AddColumn, RemoveRow, RemoveColumn }
+
+/// It is `.None` if the cursor is not in a table.
+pub fn in_table(mut n: rubric.Note, what: InTable) -> Option<rubric.Change> {
+    let t = table_at(n, n.head) ?? return .None
+    let g = grid_of(n, t, 0)
+    let columns = g.sides.len()
+    let .Some(spot) = spot_at(n, t, n.head) else {
+        if !(what is .Below) { return .None }
+        if g.rows.len() == 1 { g.rows.push([]) }
+        return put_grid(mut n, t, g, Inside { row: 1, column: 0, at: 0 })
+    }
+    let (row, column) = (spot.row, spot.column)
+    match what {
+        .Next => if column + 1 < std.num.max(columns, g.rows[row].len()) { go_to(mut n, t, mut g, row, column + 1) } else { go_to(mut n, t, mut g, row + 1, 0) }
+        .Previous => if column > 0 { go_to(mut n, t, mut g, row, column - 1) } else if row > 0 { go_to(mut n, t, mut g, row - 1, std.num.max(columns, g.rows[row - 1].len()) - 1) } else { .Some(NOTHING) }
+        .Below => go_to(mut n, t, mut g, row + 1, column)
+        .LeaveDown => leave(mut n, t, true, false)
+        .LeaveUp => leave(mut n, t, false, false)
+        .AddRow => {
+            g.rows.insert(row + 1, []) ?? ()
+            put_grid(mut n, t, g, Inside { row: row + 1, column: std.num.min(column, columns - 1), at: 0 })
+        }
+        .AddColumn => {
+            let at = std.num.min(column + 1, columns)
+            for i in 0..g.rows.len() { if at < g.rows[i].len() || i == 0 { g.rows[i].insert(at, "") ?? () } }
+            g.sides.insert(at, (false, false)) ?? ()
+            put_grid(mut n, t, g, Inside { row, column: at, at: 0 })
+        }
+        .RemoveRow => {
+            let _ = g.rows.try_remove(row)
+            if g.rows.is_empty() { return remove_table(mut n, t) }
+            // The rule has to have as many cells as the line that is above it now.
+            for _ in columns..g.rows[0].len() { g.sides.push((false, false)) }
+            put_grid(mut n, t, g, Inside { row: std.num.min(row, g.rows.len() - 1), column: std.num.min(column, columns - 1), at: 0 })
+        }
+        .RemoveColumn => {
+            for i in 0..g.rows.len() { if column < g.rows[i].len() { let _ = g.rows[i].try_remove(column) } }
+            if column < columns { let _ = g.sides.try_remove(column) }
+            if g.sides.is_empty() { return remove_table(mut n, t) }
+            put_grid(mut n, t, g, Inside { row, column: std.num.min(column, g.sides.len() - 1), at: 0 })
+        }
+    }
+}
+
+priv fn remove_table(mut n: rubric.Note, t: Table) -> Option<rubric.Change> { n.replace(t.from, t.to, std.bytes.Bytes.new(), .Other) }
+
+/// Goes to a cell of the line of a place, as when it is clicked. It is `.None` if that line is not a row.
+pub fn to_cell(mut n: rubric.Note, at: u64, column: u64) -> Option<rubric.Change> {
+    let t = table_at(n, at) ?? return .None
+    let spot = spot_at(n, t, at) ?? return .None
+    let g = grid_of(n, t, 0)
+    let last = std.num.max(g.sides.len(), g.rows[spot.row].len()) - 1
+    go_to(mut n, t, mut g, spot.row, std.num.min(column, last))
+}
+
+/// Puts the cursor at the end of the words of a cell. One that is not in the text yet is written.
+priv fn go_to(mut n: rubric.Note, t: Table, mut g: Grid, row: u64, column: u64) -> Option<rubric.Change> {
+    if row < g.rows.len() && column < g.rows[row].len() {
+        let to = spots_of(n, t, row)[column].to
+        let _ = n.select(to, to)
+        return .Some(NOTHING)
+    }
+    if row == g.rows.len() { g.rows.push([]) }
+    put_grid(mut n, t, g, Inside { row, column: std.num.min(column, std.num.max(g.sides.len(), g.rows[row].len()) - 1), at: 0 })
+}

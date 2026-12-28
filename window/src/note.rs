@@ -14,14 +14,25 @@ unsafe extern "C" {
     fn rubric_undo(note: u64, out: *mut u32, places: usize) -> u32;
     fn rubric_redo(note: u64, out: *mut u32, places: usize) -> u32;
     fn rubric_look(note: u64, first: u32, count: u32, from: u32, to: u32, out: *mut u32, room: usize) -> u32;
+    fn rubric_look_in_cells(note: u64, first: u32, count: u32, from: u32, to: u32, out: *mut u32, room: usize) -> u32;
+    fn rubric_cells(note: u64, at: u32, out: *mut u32, room: usize) -> u32;
+    fn rubric_insert_in_cell(note: u64, text: *const u8, size: usize, out: *mut u32, places: usize) -> u32;
+    fn rubric_erase_in_cell(note: u64, unit: u32, forward: bool, out: *mut u32, places: usize) -> u32;
+    fn rubric_move_in_table(note: u64, unit: u32, forward: bool, extend: bool, out: *mut u32, places: usize) -> u32;
+    fn rubric_in_table(note: u64, what: u32, out: *mut u32, places: usize) -> u32;
+    fn rubric_to_cell(note: u64, at: u32, column: u32, out: *mut u32, places: usize) -> u32;
+    fn rubric_align(note: u64, out: *mut u32, places: usize) -> u32;
     fn rubric_enter(note: u64, out: *mut u32, places: usize) -> u32;
     fn rubric_link(note: u64, at: u32, out: *mut u32, places: usize) -> u32;
     fn rubric_wait(note: u64) -> u32;
     fn rubric_settle(note: u64, number: u32, text: *const u8, size: usize, out: *mut u32, places: usize) -> u32;
+    fn rubric_format(note: u64, style: *const u8, size: usize, out: *mut u32, places: usize) -> u32;
+    fn rubric_now(note: u64, out: *mut u32, places: usize) -> u32;
     fn rubric_styles(out: *mut u8, room: usize) -> u32;
     fn rubric_check(manifest: *const u8, size: usize, out: *mut u8, room: usize) -> u32;
     fn rubric_question(note: u64, manifest: *const u8, size: usize, out: *mut u8, room: usize) -> u32;
     fn rubric_card(note: u64, at: u32, manifest: *const u8, size: usize, out: *mut u8, room: usize) -> u32;
+    fn rubric_pair(note: u64, key: u32, manifest: *const u8, size: usize, out: *mut u32, places: usize) -> u32;
     fn rubric_options(answer: *const u8, size: usize) -> u32;
     fn rubric_choose(note: u64, manifest: *const u8, length: usize, chosen: *const u8, size: usize, out: *mut u32, places: usize) -> u32;
 }
@@ -30,6 +41,11 @@ const LOST: u32 = 0;
 const DONE: u32 = 1;
 const HIDDEN: u32 = 1 << 31;
 
+/// The keys of `Note::pair` that are not a letter, as `core/pairs.blood` has them.
+pub const WROTE: u32 = 0;
+pub const ERASES: u32 = 8;
+pub const LEAVES: u32 = 13;
+
 #[derive(Clone, Copy)]
 #[repr(u32)]
 pub enum Unit {
@@ -37,6 +53,29 @@ pub enum Unit {
     Word,
     Line,
     All,
+}
+
+/// What `Note::in_table` does, as `rubric_in_table` has it.
+#[derive(Clone, Copy)]
+#[repr(u32)]
+pub enum InTable {
+    Next,
+    Previous,
+    Below,
+    LeaveDown,
+    LeaveUp,
+    AddRow,
+    AddColumn,
+    RemoveRow,
+    RemoveColumn,
+}
+
+/// A cell of a row of a table, in bytes of its line: where its words start and end, and where it ends.
+#[derive(Clone, Copy)]
+pub struct Slot {
+    pub from: usize,
+    pub to: usize,
+    pub end: usize,
 }
 
 pub struct Line {
@@ -159,19 +198,20 @@ impl Note {
 
     /// The marks that `near` touches are seen, and without it none is.
     pub fn look(&self, line: usize, near: Option<(usize, usize)>) -> Look {
+        self.look_with(rubric_look, line, near)
+    }
+
+    /// The same for a table that is drawn with its cells: what is between them never shows.
+    pub(crate) fn look_in_cells(&self, line: usize, near: Option<(usize, usize)>) -> Look {
+        self.look_with(rubric_look_in_cells, line, near)
+    }
+
+    fn look_with(&self, look: unsafe extern "C" fn(u64, u32, u32, u32, u32, *mut u32, usize) -> u32, line: usize, near: Option<(usize, usize)>) -> Look {
         let (from, to) = near.map_or((1, 0), |(anchor, head)| (anchor.min(head), anchor.max(head)));
-        let mut numbers = vec![0; 64];
-        loop {
-            let size = unsafe { rubric_look(self.core, line as u32, 1, from as u32, to as u32, numbers.as_mut_ptr(), numbers.len()) } as usize;
-            if size == 0 {
-                // The core lost the note, which the next edit finds out.
-                return Look { style: 0, parts: vec![Part { text: 0..self.lines[line].text.len(), style: 0, hides: false }] };
-            }
-            if size <= numbers.len() {
-                numbers.truncate(size);
-                break;
-            }
-            numbers.resize(size, 0);
+        let numbers = numbers_of(|out, room| unsafe { look(self.core, line as u32, 1, from as u32, to as u32, out, room) });
+        if numbers.is_empty() {
+            // The core lost the note, which the next edit finds out.
+            return Look { style: 0, parts: vec![Part { text: 0..self.lines[line].text.len(), style: 0, hides: false }] };
         }
         let mut at = 0;
         let parts = numbers[2..].as_chunks().0.iter().map(|[size, style]| {
@@ -180,6 +220,13 @@ impl Note {
             Part { text: from..at, style: style & !HIDDEN, hides: style & HIDDEN != 0 }
         });
         Look { style: numbers[0], parts: parts.collect() }
+    }
+
+    /// The cells of a line, or none if it is not a row of a table.
+    pub(crate) fn cells(&self, line: usize) -> Vec<Slot> {
+        let start = self.byte_of(line, 0);
+        let numbers = numbers_of(|out, room| unsafe { rubric_cells(self.core, start as u32, out, room) });
+        numbers.as_chunks().0.iter().map(|places| places.map(|place| place as usize - start)).map(|[_, from, to, end]| Slot { from, to, end }).collect()
     }
 
     /// The link that a byte touches.
@@ -192,6 +239,18 @@ impl Note {
 
     pub fn insert(&mut self, text: &str) {
         self.act(|core, out| unsafe { rubric_insert(core, text.as_ptr(), text.len(), out, 5) });
+    }
+
+    /// Gives a style to what is selected, or takes it away.
+    pub fn format(&mut self, style: &str) {
+        self.act(|core, out| unsafe { rubric_format(core, style.as_ptr(), style.len(), out, 5) });
+    }
+
+    /// The styles that all that is selected has, with a bit for each of the names of `styles`.
+    pub fn now(&self) -> u32 {
+        let mut out = 0;
+        unsafe { rubric_now(self.core, &mut out, 1) };
+        out
     }
 
     /// Does what the Enter key does.
@@ -248,6 +307,37 @@ impl Note {
         self.act(|core, out| unsafe { rubric_erase(core, unit as u32, forward, out, 5) });
     }
 
+    /// As `insert`, but in a table what is written stays in the cell of the cursor.
+    pub(crate) fn insert_in_cell(&mut self, text: &str) {
+        self.act(|core, out| unsafe { rubric_insert_in_cell(core, text.as_ptr(), text.len(), out, 5) });
+    }
+
+    /// As `erase`, but in a table only words go away.
+    pub(crate) fn erase_in_cell(&mut self, unit: Unit, forward: bool) {
+        self.act(|core, out| unsafe { rubric_erase_in_cell(core, unit as u32, forward, out, 5) });
+    }
+
+    /// As `move_by`, but in a table it goes from one cell to the next one.
+    pub(crate) fn move_in_table(&mut self, unit: Unit, forward: bool, extend: bool) {
+        self.act(|core, out| unsafe { rubric_move_in_table(core, unit as u32, forward, extend, out, 5) });
+    }
+
+    /// Goes to another cell, or changes the rows or the columns. It is false if the cursor is not in a table.
+    pub(crate) fn in_table(&mut self, what: InTable) -> bool {
+        self.act(|core, out| unsafe { rubric_in_table(core, what as u32, out, 5) })
+    }
+
+    /// Goes to a cell of a row, and writes it if the row has not so many.
+    pub(crate) fn to_cell(&mut self, line: usize, column: usize) {
+        let at = self.byte_of(line, 0) as u32;
+        self.act(|core, out| unsafe { rubric_to_cell(core, at, column as u32, out, 5) });
+    }
+
+    /// Puts the columns of the table of the cursor in line, as a part of the last edit.
+    pub(crate) fn align(&mut self) {
+        self.act(|core, out| unsafe { rubric_align(core, out, 5) });
+    }
+
     pub fn undo(&mut self) {
         self.act(|core, out| unsafe { rubric_undo(core, out, 5) });
     }
@@ -256,7 +346,13 @@ impl Note {
         self.act(|core, out| unsafe { rubric_redo(core, out, 5) });
     }
 
-    fn act(&mut self, call: impl FnOnce(u64, *mut u32) -> u32) {
+    /// Does what a key does beside what a plugin starts and ends. It answers whether it did something.
+    pub fn pair(&mut self, plugin: &Manifest, key: u32) -> bool {
+        self.act(|core, out| unsafe { rubric_pair(core, key, plugin.0.as_ptr(), plugin.0.len(), out, 5) })
+    }
+
+    /// Answers whether it was done.
+    fn act(&mut self, call: impl FnOnce(u64, *mut u32) -> u32) -> bool {
         let mut out = [0_u32; 5];
         let code = call(self.core, out.as_mut_ptr());
         let [at, removed, added, anchor, head] = out.map(|place| place as usize);
@@ -270,6 +366,7 @@ impl Note {
         } else if code == DONE {
             (self.anchor, self.head) = (anchor, head);
         }
+        !is_lost && code == DONE
     }
 
     /// Changes the lines that the core changed. It is false if the core lost the note.
@@ -342,6 +439,19 @@ fn read(core: u64, from: usize, size: usize) -> Option<Vec<u8>> {
     let mut bytes = vec![0; size];
     let code = unsafe { rubric_read(core, from as u32, bytes.as_mut_ptr(), size) };
     (code == DONE).then_some(bytes)
+}
+
+/// Asks for numbers until they fit.
+fn numbers_of(ask: impl Fn(*mut u32, usize) -> u32) -> Vec<u32> {
+    let mut numbers = vec![0; 64];
+    loop {
+        let size = ask(numbers.as_mut_ptr(), numbers.len()) as usize;
+        let fits = size <= numbers.len();
+        numbers.resize(size, 0);
+        if fits {
+            return numbers;
+        }
+    }
 }
 
 /// Asks for a path until it fits.

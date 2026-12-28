@@ -86,11 +86,12 @@ pub struct Style {
     pub is_row: bool,
     pub is_gap: bool,
     pub is_picture: bool,
+    pub is_link: bool,
 }
 
 impl Default for Style {
     fn default() -> Self {
-        Self { size: 1.0, weight: 400.0, is_italic: false, is_mono: false, is_struck: false, color: None, fill: None, sign: None, has_bar: false, is_rule: false, is_row: false, is_gap: false, is_picture: false }
+        Self { size: 1.0, weight: 400.0, is_italic: false, is_mono: false, is_struck: false, color: None, fill: None, sign: None, has_bar: false, is_rule: false, is_row: false, is_gap: false, is_picture: false, is_link: false }
     }
 }
 

@@ -3,6 +3,8 @@ const DONE = 1;
 const LOST = 0;
 const HIDDEN = 1 << 31;
 export const LETTER = 0, WORD = 1, LINE = 2, ALL = 3;
+/** What `inTable` does, as `rubric_in_table` has it. */
+export const NEXT = 0, PREVIOUS = 1, BELOW = 2, LEAVE_DOWN = 3, LEAVE_UP = 4, ADD_ROW = 5, ADD_COLUMN = 6, REMOVE_ROW = 7, REMOVE_COLUMN = 8;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
@@ -41,6 +43,9 @@ function placeIn({ text, size }, byte) {
   return at;
 }
 
+/** The keys of `pair` that are not a letter, as `core/pairs.blood` has them. */
+export const [WROTE, ERASES, LEAVES] = [0, 8, 13];
+
 /** The line breaks as the core writes them, in one byte. */
 const BREAKS = { 0x0a: "\n", 0x0d: "\r", 0xff: "\r\n" };
 
@@ -55,6 +60,8 @@ export class Note {
   head = 0;
   /** The names of the styles, from the lowest bit on. */
   styles = [];
+  /** Whether the tables are drawn with their cells, so that a key stays in the one of the cursor. */
+  hasCells = false;
 
   /** @param {WebAssembly.Module} module */
   constructor(module, text) {
@@ -140,7 +147,9 @@ export class Note {
    */
   look(first, count, near) {
     try {
-      const numbers = this.#numbers(first, count, near ? Math.min(...near) : 1, near ? Math.max(...near) : 0);
+      const look = this.#core[this.hasCells ? "rubric_look_in_cells" : "rubric_look"];
+      const numbers = this.#numbers((at, room) => look(this.#id, first, count, near ? Math.min(...near) : 1, near ? Math.max(...near) : 0, at, room));
+      if (!numbers.length) throw new Error("the core lost the note");
       let next = 0;
       return this.lines.slice(first, first + count).map((line) => {
         const [style, size] = numbers.subarray(next, next += 2);
@@ -160,12 +169,27 @@ export class Note {
     }
   }
 
-  #numbers(first, count, from, to) {
+  /** The bytes of a line where each cell of a row starts, where its words start and end, and where it ends. A line that is no row has none. */
+  cellsOf(line) {
+    const start = this.byteOf({ line, at: 0 });
+    try {
+      const numbers = this.#numbers((at, room) => this.#core.rubric_cells(this.#id, start, at, room));
+      return Array.from({ length: numbers.length / 4 }, (_, i) => {
+        const [first, from, to, end] = numbers.subarray(i * 4, i * 4 + 4).map((place) => place - start);
+        return { start: first, from, to, end };
+      });
+    } catch (error) {
+      this.#openAgain(error);
+      return [];
+    }
+  }
+
+  /** Asks for numbers until they fit. */
+  #numbers(ask) {
     let size = 0;
     let room = 1000;
     for (;;) {
-      const bytes = this.#fill(room * 4, (at) => { size = this.#core.rubric_look(this.#id, first, count, from, to, at, room) >>> 0; });
-      if (size === LOST) throw new Error("the core lost the note");
+      const bytes = this.#fill(room * 4, (at) => { size = ask(at, room) >>> 0; });
       if (size <= room) return new Uint32Array(bytes.buffer, 0, size);
       room = size;
     }
@@ -221,7 +245,8 @@ export class Note {
 
   /** The options of an answer. It throws if any of them is wrong. */
   optionsOf(answer) {
-    const options = answer.map(({ title, text = "", insert = title }) => ({ title, text, insert }));
+    const options = answer.map(({ title, text = "", insert = title, post = "" }) => ({ title, text, insert, post }));
+    if (options.some(({ post }) => typeof post !== "string")) throw new Error("an option is wrong");
     const count = this.#with(fieldsOf(options.flatMap(({ title, text, insert }) => [title, text, insert])), (at, size) => this.#core.rubric_options(at, size));
     if (!count) throw new Error("an option is wrong");
     return options.slice(0, count - 1);
@@ -281,13 +306,46 @@ export class Note {
   }
 
   insert(text) {
-    return this.#act((core, id, out) => this.#with(text.toWellFormed(), (at, size) => core.rubric_insert(id, at, size, out, 5)));
+    return this.#act((core, id, out) => this.#with(text.toWellFormed(), (at, size) => core[this.hasCells ? "rubric_insert_in_cell" : "rubric_insert"](id, at, size, out, 5)));
   }
   enter() {
-    return this.#act((core, id, out) => core.rubric_enter(id, out, 5));
+    return this.inTable(BELOW) ?? this.#act((core, id, out) => core.rubric_enter(id, out, 5));
+  }
+  /** Goes to another cell, or changes the rows or the columns. It is null if the cursor is not in a table with its cells drawn. */
+  inTable(what) {
+    return this.hasCells ? this.#act((core, id, out) => core.rubric_in_table(id, what, out, 5)) : null;
+  }
+  /** Goes to a cell of a row, and writes it if the row has not so many. */
+  toCell(line, column) {
+    return this.#act((core, id, out) => core.rubric_to_cell(id, this.byteOf({ line, at: 0 }), column, out, 5));
+  }
+  /** Puts the columns of the table of the cursor in line, as a part of the last edit. */
+  align() {
+    return this.hasCells ? this.#act((core, id, out) => core.rubric_align(id, out, 5)) : null;
   }
   replace(from, to, text) {
     return this.#act((core, id, out) => this.#with(text.toWellFormed(), (at, size) => core.rubric_replace(id, from, to, at, size, out, 5)));
+  }
+  /** Gives a style to what is selected, or takes it away. */
+  format(style) {
+    return this.#act((core, id, out) => this.#with(style, (at, size) => core.rubric_format(id, at, size, out, 5)));
+  }
+  /** The names of the styles that all that is selected has. */
+  now() {
+    try {
+      let code;
+      const found = this.#fill(4, (at) => { code = this.#core.rubric_now(this.#id, at, 1); });
+      if (code !== DONE) throw new Error("the core lost the note");
+      const [bits] = new Uint32Array(found.buffer);
+      return this.styles.filter((_, i) => bits & 1 << i);
+    } catch (error) {
+      this.#openAgain(error);
+      return [];
+    }
+  }
+  /** Does what a key does beside what a plugin starts and ends, or nothing if it is as any other key. The key is `WROTE`, `ERASES`, `LEAVES` or a letter. */
+  pair(manifest, key) {
+    return this.#act((core, id, out) => this.#with(manifest, (at, size) => core.rubric_pair(id, typeof key === "string" ? key.codePointAt(0) : key, at, size, out, 5)));
   }
   choose(manifest, text) {
     return this.#act((core, id, out) => this.#with(manifest, (from, length) => this.#with(text, (at, size) => core.rubric_choose(id, from, length, at, size, out, 5))));
@@ -312,10 +370,10 @@ export class Note {
     return this.#act((core, id, out) => core.rubric_select(id, anchor, head, out, 5));
   }
   move(unit, forward, extend) {
-    return this.#act((core, id, out) => core.rubric_move(id, unit, forward, extend, out, 5));
+    return this.#act((core, id, out) => core[this.hasCells ? "rubric_move_in_table" : "rubric_move"](id, unit, forward, extend, out, 5));
   }
   erase(unit, forward) {
-    return this.#act((core, id, out) => core.rubric_erase(id, unit, forward, out, 5));
+    return this.#act((core, id, out) => core[this.hasCells ? "rubric_erase_in_cell" : "rubric_erase"](id, unit, forward, out, 5));
   }
   undo() {
     return this.#act((core, id, out) => core.rubric_undo(id, out, 5));
