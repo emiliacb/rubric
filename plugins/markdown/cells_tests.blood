@@ -1,0 +1,168 @@
+namespace markdown
+
+/// Does each step where the "^" is, as a page does: what it changes in a table is put in line. What is not the name of a key is written.
+priv fn in_cells(text: str, steps: [str]) -> str {
+    let n = opened(text)
+    for step in steps {
+        let is_undo = step == "undo" || step == "redo"
+        let done: Option<rubric.Change> = match step {
+            "undo" => .Some(n.undo()),
+            "redo" => .Some(n.redo()),
+            "back" => erase_in_cell(mut n, .Letter, false),
+            "delete" => erase_in_cell(mut n, .Letter, true),
+            "delete word" => erase_in_cell(mut n, .Word, true),
+            "left" => move_in_table(mut n, .Letter, false, false),
+            "right" => move_in_table(mut n, .Letter, true, false),
+            "word right" => move_in_table(mut n, .Word, true, false),
+            "home" => move_in_table(mut n, .Line, false, false),
+            "end" => move_in_table(mut n, .Line, true, false),
+            "bold" => format(mut n, "bold"),
+            "tab" => in_table(mut n, .Next),
+            "shift+tab" => in_table(mut n, .Previous),
+            "enter" => in_table(mut n, .Below),
+            "add row" => in_table(mut n, .AddRow),
+            "add column" => in_table(mut n, .AddColumn),
+            "remove row" => in_table(mut n, .RemoveRow),
+            "remove column" => in_table(mut n, .RemoveColumn),
+            _ => insert_in_cell(mut n, rubric.clean(step) ?? std.bytes.Bytes.new()),
+        }
+        let .Some(change) = done else { continue }
+        n.follow(change, finder())
+        if is_undo || change.removed == 0 && change.added == 0 { continue }
+        if align(mut n) is .Some(more) { n.follow(more, finder()) }
+    }
+    shown(n)
+}
+
+priv fn wrong_cells(cases: [(str, [str], str)]) -> str {
+    let out = ""
+    for (text, steps, expected) in cases {
+        let now = in_cells(text, steps)
+        if now != expected { out.push("\n--- ${std.text.join(steps.to_vec(), ", ")} of\n$text\n--- is\n$now\n--- and not\n$expected\n") }
+    }
+    out
+}
+
+priv const NEW: str = "| ^    |     |\n| --- | --- |\n|     |     |"
+
+test "what is written in a cell keeps the columns in line" {
+    assert wrong_cells([
+        (NEW, ["h", "o", "l", "a", "tab", "hola"], "| hola | hola^ |\n| ---- | ---- |\n|      |      |"),
+        ("|a^|b|\n|:-:|--:|\n|c", ["x"], "| ax^  | b   |\n| :-: | --: |\n| c   |     |"),
+        (NEW, ["a", " ", "b"], "| a b^ |     |\n| --- | --- |\n|     |     |"),
+        (NEW, [" ", "a"], "| a^   |     |\n| --- | --- |\n|     |     |"),
+        (NEW, ["one\ntwo\n"], "| one two ^ |     |\n| -------- | --- |\n|          |     |"),
+        (NEW, ["日本語"], "| 日本語^ |     |\n| ------ | --- |\n|        |     |"),
+        (NEW, ["👩‍👩‍👧🇦🇷❤️é"], "| 👩‍👩‍👧🇦🇷❤️é^ |     |\n| ------- | --- |\n|         |     |"),
+        ("|a|b|\n|-|-|\n|c|d|e^|", ["x"], "| a   | b   |\n| --- | --- |\n| c   | d   | ex^  |"),
+        ("|^one^|b|\n|-|-|", ["bold"], "| **^one^** | b   |\n| ------- | --- |"),
+        (NEW, ["bold", "x"], "| **x^** |     |\n| ----- | --- |\n|       |     |"),
+    ]) == ""
+}
+
+test "a bar in a cell is always escaped" {
+    assert wrong_cells([
+        (NEW, ["a", "|", "b"], "| a\\|b^ |     |\n| ---- | --- |\n|      |     |"),
+        (NEW, ["\\", "|"], "| \\|^  |     |\n| --- | --- |\n|     |     |"),
+        ("|^\\|x|b|\n|-|-|", ["\\"], "| \\^\\\\|x | b   |\n| ----- | --- |"),
+        ("|a^|b|\n|-|-|", ["\\"], "| a\\^  | b   |\n| --- | --- |"),
+        ("|a\\|^b|c|\n|-|-|", ["back"], "| a^b  | c   |\n| --- | --- |"),
+        ("|a^\\|b|c|\n|-|-|", ["delete"], "| a^b  | c   |\n| --- | --- |"),
+        ("|a\\^|b|c|\n|-|-|", ["back"], "| a^b  | c   |\n| --- | --- |"),
+    ]) == ""
+}
+
+test "nothing that is out of the cell is erased" {
+    assert wrong_cells([
+        ("|a|^b|\n|-|-|", ["back"], "|a|^b|\n|-|-|"),
+        ("|a^|b|\n|-|-|", ["delete"], "|a^|b|\n|-|-|"),
+        ("|a^ c|b|\n|-|-|", ["delete word"], "| a^   | b   |\n| --- | --- |"),
+        ("|a^b|c|\n|-|-|\n|d|e^f|", ["back"], "| a^   |     |\n| --- | --- |\n|     | f   |"),
+        ("|a^b|c|\n|-|-|\n|d|e^f|", ["x"], "| ax^  |     |\n| --- | --- |\n|     | f   |"),
+        ("|a|b|\n|-|-|\n^", ["back"], "| a   | b^   |\n| --- | --- |"),
+        ("x^\n|a|b|\n|-|-|", ["delete"], "x^\n|a|b|\n|-|-|"),
+        ("|a|b|\n|-|-|\n\n^x", ["back"], "|a|b|\n|-|-|\n\n^x"),
+    ]) == ""
+}
+
+test "each step is undone at once, and done again" {
+    let one = "| one^ |     |\n| --- | --- |\n|     |     |"
+    assert wrong_cells([
+        (NEW, ["o", "n", "e", " ", "t", "w", "o", "undo"], one.clone()),
+        (NEW, ["o", "n", "e", " ", "t", "w", "o", "undo", "undo"], NEW),
+        (NEW, ["o", "n", "e", " ", "t", "w", "o", "undo", "undo", "redo"], one),
+        (NEW, ["longer", "tab", "x", "undo"], "| longer | ^    |\n| ------ | --- |\n|        |     |"),
+        ("|longer^|b|\n|-|-|", ["back", "back", "back", "undo"], "|longer^|b|\n|-|-|"),
+        (NEW, ["add row", "undo"], NEW),
+        (NEW, ["remove column", "undo"], NEW),
+    ]) == ""
+}
+
+test "the keys go from cell to cell, and out of the table" {
+    let two = "| a   | bc  |\n| --- | --- |\n| d   | e   |"
+    assert wrong_cells([
+        ("|a^|bc|\n|-|-|\n|d|e|", ["tab"], "|a|bc^|\n|-|-|\n|d|e|"),
+        ("|a|bc^|\n|-|-|\n|d|e|", ["tab"], "|a|bc|\n|-|-|\n|d^|e|"),
+        ("|a|bc|\n|-|-|\n|d^|e|", ["shift+tab"], "|a|bc^|\n|-|-|\n|d|e|"),
+        ("|a^|bc|\n|-|-|\n|d|e|", ["shift+tab"], "|a^|bc|\n|-|-|\n|d|e|"),
+        ("|a|bc|\n|-|-|\n|d|e^|", ["tab"], "$two\n| ^    |     |"),
+        ("|a|bc|\n|-|-|\n|d^|", ["tab"], "| a   | bc  |\n| --- | --- |\n| d   | ^    |"),
+        ("|a|bc^|\n|-|-|\n|d|e|", ["enter"], "|a|bc|\n|-|-|\n|d|e^|"),
+        ("|a|bc|\n|-|-|\n|d|e^|", ["enter"], "$two\n|     | ^    |"),
+        ("|a|bc|\n|-|-^", ["enter", "x"], "| a   | bc  |\n| --- | --- |\n| x^   |     |"),
+        ("|a^|bc|\n|-|-|\n|d|e|", ["right"], "|a|^bc|\n|-|-|\n|d|e|"),
+        ("|a|bc^|\n|-|-|\n|d|e|", ["right"], "|a|bc|\n|-|-|\n|^d|e|"),
+        ("|a|bc|\n|-|-|\n|^d|e|", ["left"], "|a|bc^|\n|-|-|\n|d|e|"),
+        ("|a|b^ c|\n|-|-|", ["home"], "|a|^b c|\n|-|-|"),
+        ("|a|b^ c|\n|-|-|", ["end", "end"], "|a|b c^|\n|-|-|"),
+        ("|a|^b|\n|-|-|", ["word right", "word right"], "|a|b|\n|-|-|\n^"),
+        ("|a|b^|\n|-|-|\nend", ["right", "right"], "|a|b|\n|-|-|\ne^nd"),
+        ("|a|b^|\n|-|-|\n\nend", ["right"], "|a|b|\n|-|-|\n^\nend"),
+        ("x\n|^a|b|\n|-|-|", ["left"], "x^\n|a|b|\n|-|-|"),
+        ("|^a|b|\n|-|-|", ["left"], "^\n|a|b|\n|-|-|"),
+        ("x^\n| a|b|\n|-|-|", ["right"], "x\n| ^a|b|\n|-|-|"),
+        ("|a|b |\n|-|-|\n^", ["left"], "|a|b^ |\n|-|-|\n"),
+        ("|a|b|\n|-|-|\n^", ["x"], "|a|b|\n|-|-|\n\nx^"),
+    ]) == ""
+}
+
+test "rows and columns are added and removed" {
+    assert wrong_cells([
+        ("|a^|b|\n|-|-|\n|c|d|", ["add row"], "| a   | b   |\n| --- | --- |\n| ^    |     |\n| c   | d   |"),
+        ("|a^|b|\n|-|:-|\n|c|d|", ["add column"], "| a   | ^    | b   |\n| --- | --- | :-- |\n| c   |     | d   |"),
+        ("|a^|b|\n|-|-|\n|c|d|", ["remove row"], "| ^c   | d   |\n| --- | --- |"),
+        ("|a|b|\n|-|-|\n|c|d^|", ["remove row"], "| a   | ^b   |\n| --- | --- |"),
+        ("|a|b^|\n|:-|-|\n|c|d|", ["remove column"], "| ^a   |\n| :-- |\n| c   |"),
+        ("x\n|a^|\n|-|", ["remove column"], "x\n^"),
+        ("x\n|a^|\n|-|\n\ny", ["remove row"], "x\n^\n\ny"),
+    ]) == ""
+}
+
+test "what is between the cells never shows" {
+    let n = opened("|**a**|b|\n|-|-|\n|*c*|^d|")
+    let numbers: Vec<u32> = []
+    n.look_into(0, 3, n.head, n.head, finder_of_cells(), mut numbers)
+    let hidden: u64 = 0
+    for number in numbers { if number & rubric.HIDDEN != 0 { hidden += 1 } }
+    // The two marks and three bars of the first row, the five parts of the rule, and as many as in the first one in the last.
+    assert hidden == 15
+}
+
+test "random keys in a table leave it whole" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let keys = ["a", "|", "\\", " ", "日", "👩‍👩‍👧", "*", "back", "delete", "delete word", "left", "right", "tab", "shift+tab", "enter", "home", "end", "add row", "add column", "undo", "redo"]
+    for _ in 0..40 {
+        let steps: Vec<str> = []
+        for _ in 0..r.below(25) { steps.push(keys[r.below(keys.len())].clone()) }
+        let n = opened(in_cells("x\n\n| ^    |     |\n| --- | --- |\n|     |     |\n\ny", steps))
+        let count: u64 = 0
+        let widths: Vec<u64> = []
+        for row in n.rows(0, n.text.len()) {
+            if whole_style(n, row) & TABLE == 0 { continue }
+            count += 1
+            widths.push(width_of(text_of(n, row)))
+        }
+        assert count >= 3 && n.text.byte(0) == 'x' && n.text.byte(n.text.len() - 1) == 'y'
+        for width in widths { assert width == widths[0] }
+    }
+}

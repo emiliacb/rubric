@@ -134,7 +134,7 @@ test "blocks" {
         ("```\no^ne", "fence", "o^ne"),
         ("o^ne", "rule", "one\n\n---\n^"),
         ("one\n^\ntwo", "rule", "one\n\n---\n^\ntwo"),
-        ("^", "table", "| ^  |   |\n| --- | --- |\n|   |   |\n"),
+        ("^", "table", "| ^    |     |\n| --- | --- |\n|     |     |\n"),
         ("| ^a |\n|---|", "bullet", "nothing"),
     ]) == ""
 }

@@ -26,8 +26,8 @@ pub struct Note {
 
 @derive(Copy) pub enum Kind { Typed, Erased, Other }
 
-/// `added` took the place of `removed`. `anchor` and `head` are the ones of before.
-priv struct Edit { at: u64, removed: std.bytes.Bytes, added: std.bytes.Bytes, anchor: u64, head: u64 }
+/// `added` took the place of `removed`. `anchor` and `head` are the ones of before, and `after` is where the cursor was left.
+priv struct Edit { at: u64, removed: std.bytes.Bytes, added: std.bytes.Bytes, anchor: u64, head: u64, after: u64 }
 
 /// The part of the text that changed: `added` bytes are now where `removed` bytes were.
 @derive(Copy) pub struct Change { pub at: u64, pub removed: u64, pub added: u64 }
@@ -130,16 +130,8 @@ pub fn Note.replace(mut n: Note, from: u64, to: u64, added: std.bytes.Bytes, kin
     if change.removed == 0 && change.added == 0 { return .Some(change) }
     let written = with_breaks_of(n, from, added)
     let removed = copy_of(n.text.view_range(from, to))
-    let last = n.past.len()
-    if kind is .Typed && n.kind is .Typed && removed.is_empty() && !starts_word(n.past[last - 1].added, written) {
-        n.past[last - 1].added.push_bytes(written.view_of())
-    } else if kind is .Erased && n.kind is .Erased {
-        put(mut n.past[last - 1].removed, 0, 0, removed.view_of())
-        n.past[last - 1].at = from
-    } else {
-        if n.past.len() == UNDO_LIMIT { let _ = n.past.try_remove(0) }
-        n.past.push(Edit { at: from, removed: move removed, added: copy_of(written.view_of()), anchor: n.anchor, head: n.head })
-    }
+    let goes_on = kind is .Typed && n.kind is .Typed && removed.is_empty() && !starts_word(n, from, written) || kind is .Erased && n.kind is .Erased
+    n.past.push(Edit { at: from, removed: move removed, added: copy_of(written.view_of()), anchor: n.anchor, head: n.head, after: from + change.added })
     n.future.clear()
     n.pending = 0
     put(mut n.text, from, change.removed, written.view_of())
@@ -147,7 +139,39 @@ pub fn Note.replace(mut n: Note, from: u64, to: u64, added: std.bytes.Bytes, kin
     n.anchor = from + change.added
     n.head = n.anchor
     n.kind = kind
+    if goes_on { join_last(mut n) }
+    if n.past.len() > UNDO_LIMIT { let _ = n.past.try_remove(0) }
     .Some(change)
+}
+
+/// Changes the text again as a part of the last edit, so that both are undone at once and the next letter goes on with it.
+pub fn Note.amend(mut n: Note, from: u64, to: u64, added: std.bytes.Bytes, anchor: u64, head: u64) -> Option<Change> {
+    if n.past.is_empty() { return .None }
+    let (kind, pending) = (n.kind, n.pending)
+    let change = n.replace(from, to, added, .Other) ?? return .None
+    if change.removed > 0 || change.added > 0 { join_last(mut n) }
+    let _ = n.select(anchor, head)
+    n.past[n.past.len() - 1].after = head
+    n.kind = kind
+    n.pending = pending
+    .Some(change)
+}
+
+/// Makes one of the last two edits.
+priv fn join_last(mut n: Note) {
+    let .Some(second) = n.past.try_pop() else { return }
+    let .Some(first) = n.past.try_pop() else { return }
+    let from = std.num.min(first.at, second.at)
+    let first_end = first.at + first.added.len()
+    let to = std.num.max(first_end, second.at + second.removed.len())
+    let end = to + second.added.len() - second.removed.len()
+    let between = copy_of(n.text.view_range(from, second.at))
+    between.push_bytes(second.removed.view_of())
+    between.push_bytes(n.text.view_range(second.at + second.added.len(), end))
+    let removed = copy_of(between.view_range(0, first.at - from))
+    removed.push_bytes(first.removed.view_of())
+    removed.push_bytes(between.view_range(first_end - from, between.len()))
+    n.past.push(Edit { at: from, removed: move removed, added: copy_of(n.text.view_range(from, end)), anchor: first.anchor, head: first.head, after: second.after })
 }
 
 pub fn Note.insert(mut n: Note, added: std.bytes.Bytes) -> Option<Change> {
@@ -157,8 +181,8 @@ pub fn Note.insert(mut n: Note, added: std.bytes.Bytes) -> Option<Change> {
 }
 
 /// A word is undone at a time, with the space before it.
-priv fn starts_word(before: std.bytes.Bytes, added: std.bytes.Bytes) -> bool {
-    !before.is_empty() && is_space(added.byte(0)) && !is_space(before.byte(before.len() - 1))
+priv fn starts_word(n: Note, at: u64, added: std.bytes.Bytes) -> bool {
+    at > 0 && is_space(added.byte(0)) && !is_space(n.text.byte(at - 1))
 }
 
 priv fn is_space(byte: u8) -> bool { byte == ' ' || byte == '\t' || is_break(byte) }
@@ -236,7 +260,7 @@ pub fn Note.redo(mut n: Note) -> Change {
     let change = Change { at: edit.at, removed: edit.removed.len(), added: edit.added.len() }
     put(mut n.text, edit.at, change.removed, edit.added.view_of())
     move_waiting(mut n, change)
-    n.anchor = edit.at + change.added
+    n.anchor = edit.after
     n.head = n.anchor
     n.kind = .Other
     n.pending = 0
