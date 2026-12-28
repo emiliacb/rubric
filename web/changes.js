@@ -39,9 +39,10 @@ export class Changes {
   #onOpen;
   #notes;
   #parts = [];
-  #opened = new Set();
   /** What is drawn of each part. */
   #drawn = [];
+  /** What makes the lines of each folded part that was not opened. */
+  #folds = new Map();
   #chosen = null;
   #width = 0;
   #resized = new ResizeObserver(() => {
@@ -71,16 +72,24 @@ export class Changes {
     notes.before.hasCells = notes.after.hasCells = true;
     this.#notes = notes;
     this.#parts = parts;
-    this.#opened.clear();
     this.#chosen = null;
     this.#draw();
   }
 
-  /** Shows the lines of a folded part. */
+  /** Shows the lines of a folded part in the place of its button. The others stay as they are, with their focus and what was scrolled. */
   open(part) {
-    if (this.#parts[part]?.is !== "folded" || this.#opened.has(part)) return;
-    this.#opened.add(part);
-    this.#draw();
+    const linesOf = this.#folds.get(part);
+    if (!linesOf) return;
+    this.#folds.delete(part);
+    const [button] = this.#drawn[part];
+    const isFocused = button === document.activeElement;
+    const lines = this.#drawn[part] = linesOf();
+    button.replaceWith(...lines);
+    this.#fit();
+    this.#mark();
+    if (!isFocused || !lines.length) return;
+    lines[0].tabIndex = -1; // the next Tab goes on from here, and not from the start of the page
+    lines[0].focus({ preventScroll: true });
   }
 
   /** Marks the change that starts in a part, or a folded part, and scrolls to it. With null none is marked. */
@@ -120,14 +129,17 @@ export class Changes {
       if (is !== "removed") at.after += count;
     }
     at.before = at.after = 0;
+    this.#folds.clear();
     this.#drawn = this.#parts.map((part, i) => {
       const { is, count, words = [] } = part;
       const its = is === "removed" ? "before" : "after";
       const first = at[its];
       if (is !== "added") at.before += count;
       if (is !== "removed") at.after += count;
-      if (is === "folded" && !this.#opened.has(i)) return [this.#fold(i, count)];
-      return Array.from({ length: count }, (_, line) => this.#line(this.#notes[its], first + line, isChange(part) && is, words[line] ?? [], changed[its]));
+      const linesOf = () => Array.from({ length: count }, (_, line) => this.#line(this.#notes[its], first + line, isChange(part) && is, words[line] ?? [], changed[its]));
+      if (is !== "folded") return linesOf();
+      this.#folds.set(i, linesOf);
+      return [this.#fold(i, count)];
     });
     const lines = document.createElement("div");
     lines.append(...this.#drawn.flat());
@@ -188,12 +200,14 @@ export class Changes {
       if (!line.classList.contains("rubric-row") || done.has(line)) continue;
       const rows = rowsOf(line);
       const count = Math.max(...rows.map(({ cells }) => cells.count));
+      const left = Math.max(...rows.map(({ scrollLeft }) => scrollLeft)); // the ones that came from a fold are at the start
       for (const row of rows) {
         done.add(row);
         row.onscroll = () => { for (const other of rows) other.scrollLeft = row.scrollLeft; };
-        if (!row.firstChild) row.append(...boxesOf(row.cells.parts, row.cells.nodes, count));
+        if (row.cells.boxes !== count) row.replaceChildren(...boxesOf(row.cells.parts, row.cells.nodes, count));
+        row.cells.boxes = count;
       }
-      fit(rows, line.parentNode.clientWidth, line.scrollLeft);
+      fit(rows, line.parentNode.clientWidth, left);
     }
   }
 }
