@@ -20,6 +20,8 @@ Only `markdown` is compiled with the editor, as a part of its own that the core 
 
 What Markdown does not do: emphasis over several lines, a heading underlined with `---`, code by its indentation, and HTML. A table is seen in columns while the cursor is out of it. The columns start all at the left, whatever `:-:` says, and a cell needs a blank at least. A mark that shows makes its own line longer, so a line that was full can fold once more.
 
+In a window a table is always drawn with its cells, also while it is written in, unless the marks are always seen. Tab and Shift+Tab go to the next and the previous cell, Enter to the one below, and both add a row after the last one. The arrows leave it by its edges. What is written keeps the columns of the text lined up, and a `|` in a cell is escaped. There is no way yet to add or take away a column, or to take away a row, but in the text with the marks seen.
+
 ## Use it
 
 `./build.sh` makes in `dist/` the three files that a page needs. It needs only Blood, its linker and Bun.

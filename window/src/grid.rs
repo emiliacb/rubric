@@ -300,7 +300,7 @@ impl Field {
         let Some(spot) = self.spot() else { return false };
         match event.key {
             _ if is_erase && is_selected => self.grouped(None, None, Self::erase_selected),
-            Key::Backspace | Key::Delete => self.grouped(last, (unit as u32 == Unit::Letter as u32).then_some((true, false)), |field| {
+            Key::Backspace | Key::Delete => self.grouped(last, matches!(unit, Unit::Letter).then_some((true, false)), |field| {
                 if event.key != Key::Backspace || mods != rune::Mods::NONE || !field.pair(ERASES) {
                     field.erase_in_cell(&spot, unit, forward);
                 }
