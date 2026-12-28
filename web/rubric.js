@@ -204,7 +204,7 @@ export class Editor {
     on(root, "click", (event) => {
       const link = this.#link;
       this.#link = null;
-      if (!link) return this.#clickCell(event);
+      if (!link) return void setTimeout(() => this.#clickCell(event)); // what was pressed stays in the page while others hear of it
       if (event.detail > 1 || this.#linkOf(event)?.from !== link.from) return;
       const peek = event.pointerType === "touch" && this.#peekOf(event);
       if (peek) this.#peek.open({ ...peek, stays: true });
@@ -745,6 +745,7 @@ export class Editor {
 
   /** A press in a cell that its row lacks writes it. What was pressed can be drawn again by now, so it is found by its place. */
   #clickCell({ clientX, clientY }) {
+    if (this.#stop.signal.aborted) return;
     const box = document.elementFromPoint(clientX, clientY)?.closest(".rubric-box");
     if (box && this.#root.contains(box) && isLacking(box) && this.note.anchor === this.note.head) this.#goToCell(box);
   }

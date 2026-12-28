@@ -66,7 +66,7 @@ pub(crate) fn of_column<S: HasField>(field: &Field, cell: Over, colors: &Colors)
 /// The ones of the row, at the left of the table.
 pub(crate) fn of_row<S: HasField>(field: &Field, cell: Over, colors: &Colors) -> El {
     let buttons = [button::<S>(field, cell, InTable::AddRow, colors), button::<S>(field, cell, InTable::RemoveRow, colors)];
-    watch::<S>(rune::row().items_center().pin(Some(-SIDE * 2.0 - 1.0), Some(0.0), None, Some(0.0)).w(SIDE * 2.0 + 1.0).children(buttons), cell)
+    watch::<S>(rune::col().justify_center().pin(Some(-SIDE - 1.0), Some(0.0), None, Some(0.0)).w(SIDE + 1.0).children(buttons), cell)
 }
 
 fn button<S: HasField>(field: &Field, (id, column): Over, what: InTable, colors: &Colors) -> El {
