@@ -62,6 +62,22 @@ priv fn before(n: Note, p: Place) -> Place { Place { line: p.line - 1, start: p.
 
 priv fn after(n: Note, p: Place) -> Place { Place { line: p.line + 1, start: p.start + n.lines[p.line].size + 1 } }
 
+/// A line of the text, from `from` to `to`, and what the one before left to it.
+@derive(Copy) pub struct Row { pub from: u64, pub to: u64, pub state: u32 }
+
+/// The lines that are touched from `from` to `to`.
+pub fn Note.rows(n: Note, from: u64, to: u64) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let p = line_at(n, from)
+    loop {
+        let line = n.lines[p.line]
+        out.push(Row { from: p.start, to: p.start + line.size, state: line.state })
+        if p.line + 1 == n.lines.len() || p.start + line.size >= to { break }
+        p = after(n, p)
+    }
+    out
+}
+
 /// Finds the lines again after a change in the text. It has to be called after each one.
 pub fn Note.follow(mut n: Note, change: Change, finder: Finder) {
     if change.removed == 0 && change.added == 0 { return }

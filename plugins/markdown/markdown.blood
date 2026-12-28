@@ -32,21 +32,55 @@ priv const QUOTED: u32 = 8
 priv const ROW: u32 = 16
 priv const SIZE: u32 = 32
 
+/// A place that no text has.
+priv const NEVER: u64 = 1 << 40
+
 /// The highest number that an item can have.
 priv const LAST: u64 = 999_999_999
 
 pub fn finder() -> rubric.Finder { rubric.Finder { next, find, joins, enter } }
+
+/// For who draws the cells of a table: what is between them never shows, and a mark in one shows alone.
+pub fn finder_of_cells() -> rubric.Finder { rubric.Finder { next, find: find_cells, joins: is_in_fence, enter } }
+
+priv fn find_cells(text: str, state: u32, after: str) -> rubric.Found {
+    let found = find(text, state, after)
+    if found.style & TABLE == 0 || found.style & RULE != 0 { return found }
+    for i in 0..found.ranges.len() {
+        if found.ranges[i].style & BAR != 0 { found.ranges[i].near_from = NEVER }
+    }
+    found
+}
 
 pub fn next(line: [u8], state: u32) -> u32 { block(line, state).next }
 
 pub fn find(text: str, state: u32, after: str) -> rubric.Found {
     let b = block(text, state)
     let links: Vec<rubric.Link> = []
-    if b.next & WORDS != 0 && cells_of_rule(after) == (b.next / SIZE).to_u64() { b.style |= TABLE | HEADER }
+    if b.next & WORDS != 0 && b.next >= SIZE && cells_of_rule(after) == (b.next / SIZE).to_u64() { b.style |= TABLE | HEADER }
     if b.style & TABLE != 0 {
         row(text, b.style & RULE != 0, mut b.ranges, mut links)
-    } else if b.from < b.to { inline(text, b.from, b.to, mut b.ranges, mut links) }
+    } else if b.from < b.to {
+        let words = before_id(text, b.from, b.to)
+        if words < b.to { b.ranges.push(line_mark(text, words, b.to)) }
+        inline(text, b.from, words, mut b.ranges, mut links)
+    }
     rubric.Found { style: b.style, ranges: move b.ranges, links: move links }
+}
+
+priv fn is_of_id(c: u8) -> bool { c == '-' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+
+/// Where the words end before the id of a block, as in "words ^id", or `to` if there is none.
+priv fn before_id(line: [u8], from: u64, to: u64) -> u64 {
+    let end = to
+    while end > from && is_blank(line[end - 1]) { end -= 1 }
+    let at = end
+    while at > from && is_of_id(line[at - 1]) { at -= 1 }
+    if at == end || at == from || line[at - 1] != '^' { return to }
+    at -= 1
+    if at > from && !is_blank(line[at - 1]) { return to }
+    while at > from && is_blank(line[at - 1]) { at -= 1 }
+    at
 }
 
 /// A fence and a table are seen whole.
@@ -140,10 +174,10 @@ priv fn block(line: [u8], state: u32) -> Block {
         b.ranges.push(line_mark(line, at, line.len()))
         b.from = line.len()
         b.next = OPEN | (if line[at] == '~' { TILDES } else { 0 }) | (if in_quote { QUOTED } else { 0 }) | size.to_u32() * SIZE
-    } else if is_plain && state & (OPEN | ROW) == ROW {
+    } else if is_plain && state & (OPEN | ROW) == ROW && has_pipe(line) {
         b.style = TABLE
         b.next = ROW
-    } else if is_plain { b.next = WORDS | cells(line, at).len().to_u32() * SIZE }
+    } else if is_plain { b.next = WORDS | (if has_pipe(line) { cells(line, at).len().to_u32() * SIZE } else { 0 }) }
     b
 }
 

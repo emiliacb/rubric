@@ -97,12 +97,12 @@ test "links" {
         ("![a](b)", "<![>{link+picture a}<](b)>"), ("x ![](b) y", "x {mark+picture ![](b)} y"), ("[![a](b)](c)", "<[><![>{link+picture a}<](b)><](c)>"),
         ("[a] (b) [](c) [d](e f)", "[a] (b) [](c) [d](e f)"),
         ("[a [b](c)](d)", "[a <[>{link b}<](c)>](d)"),
-        ("[[a b]] [[a|c]] [[]]", "<[[>{link a b}<]]> <[[a|>{link c}<]]> [[]]"),
+        ("[[a b]] [[a|c]] [[]]", "<[[>{link a b}<]]> <[[><a><|>{link c}<]]> [[]]"), ("[[a|]]", "<[[>{link a}<|]]>"), ("[[a#b|c]]", "<[[><a#b><|>{link c}<]]>"), ("![[a]]", "<![[>{link+picture a}<]]>"), ("a ![[b|c]]", "a <![[><b><|>{link+picture c}<]]>"),
         ("<https://a.b/c> <a>", "<<>{link https://a.b/c}<>> <a>"),
-        ("(see https://a.b/c_d_(e)), www.f.g.", "(see {link https://a.b/c_d_(e)}), {link www.f.g}."),
+        ("(see https://a.b/c_d_(e)), www.f.g.", "(see https://a.b/c_d_(e)), www.f.g."),
         ("xhttps://a https://", "xhttps://a https://"),
         ("[https://a.b](https://a.b)", "<[>{link https://a.b}<](https://a.b)>"),
-        ("[see https://a.b] www.c.d", "[see {link https://a.b}] {link www.c.d}"),
+        ("[see https://a.b] www.c.d", "[see https://a.b] www.c.d"),
     ]) == ""
 }
 
@@ -133,7 +133,7 @@ test "enter goes on with a list, and ends it" {
 test "a link says where it leads" {
     let cases = [
         ("[a](b) c", "b"), ("[a *b*](/c(d) \"e\")", "/c(d)"), ("[a](<b c> 'd')", "b c"), ("[a]( b\\)c )", "b\\)c"), ("[a]()", ""), ("[a](<>)", ""),
-        ("[[a b]]", "a b"), ("[[a|c]]", "a"), ("[[a\\|c]]", "a"), ("[[|c]]", "|c"), ("<https://a.b/c>", "https://a.b/c"), ("www.a.b.", "www.a.b"), ("![a](b.png)", "b.png"),
+        ("[[a b]]", "a b"), ("[[a|c]]", "a"), ("[[a\\|c]]", "a"), ("[[|c]]", "|c"), ("![[a b#c|d]]", "a b#c"), ("<https://a.b/c>", "https://a.b/c"), ("![a](b.png)", "b.png"),
         ("[![a](b)](c)", "b"), ("- [ ] [a](b)", "b"), ("# [[a]]", "a"), ("**[a](b)**", "b"),
     ]
     for (text, target) in cases {
@@ -150,8 +150,9 @@ test "tables" {
     assert wrong([
         ("a|b\n-|-", "table+header: {cell a}<|>{cell b}\nrule+table: <-><|><->"),
         ("| a | *b* |\n|--|--|\n| | `c` |", "table+header: <| >{cell a}< | ><*>{italic+cell b}<*>< |>\n$rule\ntable: <|>{cell  }<| ><`>{code+cell c}<`>< |>"),
-        ("  | a |b| \n|--|--|\nc", "table+header: <  | >{cell a}< |>{cell b}<| >\n$rule\ntable: {cell c}"),
-        ("|a|b|\n|--|--|\n|c\\|d|[[e\\|f]]|g|", "table+header: <|>{cell a}<|>{cell b}<|>\n$rule\ntable: <|>{cell c}<\\>{cell |d}<|><[[e\\|>{link+cell f}<]]><|>{cell g}<|>"),
+        ("  | a |b| \n|--|--|\nc", "table+header: <  | >{cell a}< |>{cell b}<| >\n$rule\nc"),
+        ("|a|b|\n|--|--|\n|`c|d`|\n^id", "table+header: <|>{cell a}<|>{cell b}<|>\n$rule\ntable: <|><`>{code+cell c|d}<`><|>\n<^id>"),
+        ("|a|b|\n|--|--|\n|c\\|d|[[e\\|f]]|g|", "table+header: <|>{cell a}<|>{cell b}<|>\n$rule\ntable: <|>{cell c}<\\>{cell |d}<|><[[><e><\\|>{link+cell f}<]]><|>{cell g}<|>"),
         ("|a|b|\n|--|--|\n\n|c|d|", "table+header: <|>{cell a}<|>{cell b}<|>\n$rule\n\n|c|d|"),
         ("|a|b|\n|--|--|\n# c\n|d", "table+header: <|>{cell a}<|>{cell b}<|>\n$rule\nheading-1: <# >c\n|d"),
         ("|a|b|\n|--|", "|a|b|\n|--|"), ("|a|\n|--|--|", "|a|\n|--|--|"), ("|a|b|\n|--|x|", "|a|b|\n|--|x|"), ("a\n---", "a\n---"), ("\n|--|", "\n|--|"),
@@ -219,6 +220,20 @@ test "a mark is seen while the cursor touches what it marks" {
     assert quote == "quote+fence: {mark > ```}\nquote+fence: {mark > }a\nb <**>{bold c}<**> d\nquote: <> >e <**>{bold f}<**>"
     assert seen("- [x] a", 4, 4) == "{mark - }{task+done [x]} {done a}"
     assert seen("- [x] a", 6, 6) == "<- ><task [x]> {done a}"
+}
+
+test "the id of a block is seen while the cursor is in its line" {
+    assert wrong([
+        ("a *b* ^b1", "a <*>{italic b}<* ^b1>"),
+        ("- a ^b-1 ", "<bullet -> a< ^b-1 >"),
+        ("> a\n\n^b1", "quote: <> >a\n\n<^b1>"),
+        ("# a ^b1 #", "heading-1: <# >a< ^b1 #>"),
+        ("a^b 2 ^", "a^b 2 ^"),
+        ("a ^b c", "a ^b c"),
+        ("`a ^b`", "<`>{code a ^b}<`>"),
+        ("```\na ^b\n```", "fence: <```>\nfence: a ^b\nfence: <```>"),
+    ]) == ""
+    assert seen("a ^b1\nc", 0, 0) == "a{mark  ^b1}\nc"
 }
 
 test "a line with very many items is read at once" {

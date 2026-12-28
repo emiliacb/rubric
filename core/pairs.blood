@@ -1,0 +1,62 @@
+/// What a plugin completes with `ends` closes itself while it is written.
+namespace rubric
+
+/// The keys of `Note.pair`. Another one is a letter that is going to be written.
+pub const WROTE: u32 = 0
+pub const ERASES: u32 = 8
+pub const LEAVES: u32 = 13
+
+priv const STAYS: Change = Change { at: 0, removed: 0, added: 0 }
+
+priv fn ends_with(text: [u8], to: u64, mark: [u8]) -> bool { to >= mark.len() && std.bytes.eq(text[to - mark.len()..to], mark) }
+
+priv fn starts_at(text: [u8], from: u64, mark: [u8]) -> bool { from + mark.len() <= text.len() && std.bytes.eq(text[from..from + mark.len()], mark) }
+
+/// Does what a key does beside what starts and ends in a manifest, or nothing if it is as any other key.
+/// `WROTE` closes what was just started, `ERASES` erases both marks if nothing is between them, `LEAVES` goes after the end of the question where the cursor is, and a letter that is already there is gone over.
+pub fn Note.pair(mut n: Note, key: u32, manifest: [u8]) -> Option<Change> {
+    if n.anchor != n.head { return .None }
+    let completes = completes_of(manifest) ?? return .None
+    let at = n.head
+    if key == LEAVES {
+        let .Some(asked) = ask(n, completes) else { return .None }
+        let ends = copy_of(completes[asked.index].ends.view_of())
+        if asked.to == at { return if ends.is_empty() { .None } else { n.replace(at, at, ends, .Other) } }
+        let _ = n.select(asked.to, asked.to)
+        return .Some(STAYS)
+    }
+    for c in completes {
+        if c.ends.is_empty() { continue }
+        let is_started = ends_with(n.text.view_of(), at, c.starts.view_of())
+        let is_ended = starts_at(n.text.view_of(), at, c.ends.view_of())
+        if key == ERASES {
+            if is_started && is_ended { return n.replace(at - c.starts.len(), at + c.ends.len(), std.bytes.Bytes.new(), .Other) }
+        } else if key == WROTE {
+            if is_started && !is_ended && is_free(n.text.view_of(), at) {
+                let change = n.replace(at, at, copy_of(c.ends.view_of()), .Typed)
+                let _ = n.select(at, at)
+                return change
+            }
+        } else if goes_over(n, c, key) {
+            let _ = n.select(at + 1, at + 1)
+            return .Some(STAYS)
+        }
+    }
+    .None
+}
+
+/// Before a word what is started is for that word, and is not closed.
+priv fn is_free(text: [u8], at: u64) -> bool { at == text.len() || is_space(text[at]) || text[at] is ')' | ',' | '.' | ';' | ':' | '!' | '?' | '|' | '*' | '_' | '~' }
+
+/// Whether the letter is the next one of the end of what is open where the cursor is.
+priv fn goes_over(n: Note, c: Complete, letter: u32) -> bool {
+    let text = n.text.view_of()
+    let ends = c.ends.view_of()
+    for done in 0..ends.len() {
+        if ends[done].to_u32() != letter || !starts_at(text, n.head, ends[done..]) || !ends_with(text, n.head, ends[..done]) { continue }
+        let to = n.head - done
+        let .Some(from) = last_of(text, start_of_line(text, n.head), to, c.starts.view_of()) else { continue }
+        if std.bytes.find(text, from + c.starts.len(), text.len(), ends) == to { return true }
+    }
+    false
+}

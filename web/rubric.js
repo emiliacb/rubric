@@ -1,8 +1,11 @@
 /** The editor in a page. The browser gives the cursor, the selection and what the keyboard composes; the core has the text, and what is seen is drawn again from it. */
-import { ALL, LETTER, LINE, Note, WORD } from "./note.js";
+import { ADD_COLUMN, ADD_ROW, ALL, BELOW, ERASES, LEAVE_DOWN, LEAVE_UP, LETTER, LINE, NEXT, Note, PREVIOUS, REMOVE_COLUMN, REMOVE_ROW, WORD, WROTE } from "./note.js";
+import { boxAt, boxesOf, cellsOf, fit, isLacking, isRow, rowsOf } from "./cells.js";
 import { Cards } from "./cards.js";
+export { Cards };
 import { Options } from "./options.js";
 import { Peek } from "./peek.js";
+import { TableTools } from "./tools.js";
 
 const PART = 100; // lines drawn together, so the browser skips the ones that are not seen
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -19,17 +22,18 @@ function check(element, isWords) {
   else element.spellcheck = false;
 }
 
-function drawPart({ text, style }, names, isWords) {
+function drawPart({ text, style, isPad }, names, isWords) {
   if (!style) return document.createTextNode(text);
   const part = document.createElement("span");
   part.className = names(style);
+  part.classList.toggle("rubric-pad", Boolean(isPad));
   check(part, isWords(style));
   part.append(text);
   return part;
 }
 
 /** Its place is kept before it arrives. If nobody says its size, it is one of 16 by 9 where the picture fits whole. */
-function drawPicture({ src, width, height }, words, onFail) {
+export function drawPicture({ src, width, height }, words, onFail) {
   const picture = document.createElement("img");
   picture.alt = words;
   picture.draggable = false;
@@ -49,6 +53,12 @@ function picturesOf(data) {
 
 /** The text of a line where a place is, and the place in it. It is never one that is hidden, where a cursor cannot be. */
 function textAt(line, at) {
+  if (isRow(line)) {
+    const { box, from, at: near } = boxAt(line, at);
+    const words = [...box.childNodes];
+    const end = words.findIndex(({ nodeName }) => nodeName === "BR");
+    return end < 0 ? textAt(box, near - from) : [box, end];
+  }
   const texts = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
   let last = [line, 0];
   while (texts.nextNode()) {
@@ -66,7 +76,7 @@ function pastHidden(line, at) {
   let size = 0;
   let start = null;
   let end = 0;
-  for (const part of line.childNodes) {
+  for (const part of isRow(line) ? [...line.childNodes].flatMap((node) => node.classList?.contains("rubric-box") ? [...node.childNodes] : node) : line.childNodes) {
     const from = size;
     size += part.textContent.length;
     // A bullet or a box is seen, although its letters hide.
@@ -83,9 +93,9 @@ function pastHidden(line, at) {
  * @param {{ core: string | URL | WebAssembly.Module, text?: string, marks?: boolean, onChange?: () => void, onEnter?: () => boolean, hint?: string, onLink?: (text: string) => void, picture?: (address: string) => { src: string, width?: number, height?: number } | string | null, onPictures?: (pictures: File[]) => string | null | Promise<string | null>, request?: (method: string, path: string, body: unknown) => Promise<unknown> }} options
  * `core` is rubric.wasm or its address, and with `marks` they are always seen. `onEnter` answers whether the program took the key, as to send, and `hint` is seen while there is no text. `onLink` gets the address of a link that is pressed, or the words between "[[" and "]]". `picture` says what is loaded for the address of a picture; without it none is. `onPictures` gets the pictures that are pasted or dropped, and answers what is written for them, at once or later. `request` asks a plugin and answers the JSON that it gives.
  */
-export async function createEditor(root, { core, text = "", marks = false, onChange = () => {}, onEnter = () => false, hint = "", onLink = null, picture = () => null, onPictures = null, request = async () => [] }) {
+export async function createEditor(root, { core, text = "", marks = false, onChange = () => {}, onEnter = () => false, hint = "", onLink = null, picture = () => null, drawn = () => null, onPictures = null, request = async () => [] }) {
   const module = core instanceof WebAssembly.Module ? core : await WebAssembly.compileStreaming(fetch(core));
-  return new Editor(root, new Note(module, text), { marks, onChange, onEnter, hint, onLink, picture, onPictures, request });
+  return new Editor(root, new Note(module, text), { marks, onChange, onEnter, hint, onLink, picture, drawn, onPictures, request });
 }
 
 export class Editor {
@@ -97,6 +107,7 @@ export class Editor {
   #onLink;
   #pictureOf;
   #onPictures;
+  #missing = new Map();
   /** The addresses of the pictures that did not arrive. They are seen as links. */
   #failed = new Set();
   /** The link that the mouse is pressing. */
@@ -107,9 +118,15 @@ export class Editor {
   #seen = new WeakMap();
   /** What each line has drawn: its styles, and its parts. */
   #looks = new WeakMap();
+  /** How far the row was scrolled that each new line takes the place of. */
+  #slid = new WeakMap();
+  /** The width where the tables were fitted. */
+  #width = 0;
   /** The selection whose marks are seen. It waits while the mouse is pressed, so that what is under it does not move. */
   #near = null;
   #pressing = false;
+  /** The last time that the mouse moved over the note. */
+  #over = null;
   #composing = false;
   /** The page as it was before something is composed: its parts, the lines of the ones where that is and what they had, and which lines it can change. */
   #before = null;
@@ -123,10 +140,12 @@ export class Editor {
   #options;
   #cards;
   #peek;
+  #tools;
 
-  constructor(root, note, { marks, onChange, onEnter, hint, onLink, picture, onPictures, request }) {
+  constructor(root, note, { marks, onChange, onEnter, hint, onLink, picture, drawn, onPictures, request }) {
     this.#root = root;
     this.#marks = marks;
+    note.hasCells = !marks;
     this.#onChange = onChange;
     this.#onEnter = onEnter;
     this.#onLink = onLink;
@@ -145,11 +164,16 @@ export class Editor {
     this.#cards = new Cards(note, {
       request,
       picture,
-      onNone: () => {
+      drawn,
+      onOther: () => {
         if (!this.#composing) this.#dress();
       },
     });
     this.#peek = new Peek(root, { linkOf: (event) => this.#peekOf(event), cards: this.#cards, onLink, signal: this.#stop.signal });
+    this.#tools = new TableTools(root, {
+      does: (box, what) => this.#changeTable(box, { addRow: ADD_ROW, addColumn: ADD_COLUMN, removeRow: REMOVE_ROW, removeColumn: REMOVE_COLUMN }[what]),
+      signal: this.#stop.signal,
+    });
     root.classList.add("rubric");
     root.contentEditable = "true";
     root.role = "textbox";
@@ -184,11 +208,21 @@ export class Editor {
     on(root, "click", (event) => {
       const link = this.#link;
       this.#link = null;
-      if (!link || event.detail > 1 || this.#linkOf(event)?.from !== link.from) return;
+      if (!link) return void setTimeout(() => this.#clickCell(event)); // what was pressed stays in the page while others hear of it
+      if (event.detail > 1 || this.#linkOf(event)?.from !== link.from) return;
       const peek = event.pointerType === "touch" && this.#peekOf(event);
       if (peek) this.#peek.open({ ...peek, stays: true });
       else this.#onLink(link.text);
     });
+    on(root, "pointermove", (event) => this.#follow(event));
+    root.addEventListener("scroll", ({ target }) => {
+      if (target !== root && isRow(target)) for (const row of rowsOf(target)) row.scrollLeft = target.scrollLeft;
+    }, { capture: true, signal: this.#stop.signal });
+    const resized = new ResizeObserver(() => {
+      if (!this.#composing && root.clientWidth !== this.#width) this.#dress();
+    });
+    resized.observe(root);
+    this.#stop.signal.addEventListener("abort", () => resized.disconnect());
     on(root, "contentvisibilityautostatechange", ({ target, skipped }) => {
       // Chrome says it of every new part, also of the ones that are seen, so then it is measured.
       if (skipped) this.#seen.delete(target);
@@ -268,7 +302,15 @@ export class Editor {
   }
 
   set marks(marks) {
+    this.settle();
     this.#marks = marks;
+    this.note.hasCells = !marks;
+    this.#dress();
+  }
+
+  /** The addresses of the links that lead to nothing, each with what is said of it under the mouse. */
+  set missing(missing) {
+    this.#missing = missing;
     this.#dress();
   }
 
@@ -283,8 +325,66 @@ export class Editor {
 
   /** Writes a text where the one between two bytes was, and leaves the cursor after it. */
   replace(from, to, text) {
-    this.#recover();
+    this.settle();
     this.#draw(this.note.replace(from, to, text));
+  }
+
+  /** Gives a style to what is selected, or takes it away if all of it has it: "bold", "italic", "strike", "code", "link", "picture", "heading-1" to "-6", "text" for no heading, "bullet", "number", "task", "quote", "fence", "table" or "rule". Without a selection it is for the word or the line where the cursor is, or for what is written next. It can be undone at once. */
+  format(style) {
+    this.settle();
+    this.#take();
+    this.#draw(this.note.format(style));
+  }
+
+  /** The names of the styles that all that is selected has, as `format` has them. */
+  get now() {
+    if (!this.#composing) this.#take();
+    return this.note.now();
+  }
+
+  /** Selects what is between two bytes. The note keeps it until it gets the keys. */
+  select(from, to) {
+    this.settle();
+    this.note.select(from, to);
+    if (document.activeElement === this.#root) this.#show();
+    else this.#dress();
+  }
+
+  /** Another line, which goes on with a list, as Enter makes it when the program does not take it. */
+  enter() {
+    this.settle();
+    this.#take();
+    this.#draw(this.note.enter());
+  }
+
+  /** What is seen, also what is being composed and is not in the note yet. Each line break is one letter, and `from` and `to` are the letters before the two ends of the selection. */
+  get written() {
+    const { note } = this;
+    const lines = note.lines.map((line) => line.text);
+    const lettersOf = ({ line, at }) => lines.slice(0, line).reduce((sum, { length }) => sum + length + 1, at);
+    const { focusNode, focusOffset } = getSelection();
+    const { line } = note.placeOf(note.head);
+    if (this.#composing && this.#isIn(line, focusNode)) {
+      lines[line] = this.#lines[line].textContent;
+      const at = lettersOf({ line, at: this.#lettersBefore(line, focusNode, focusOffset) });
+      return { text: lines.join("\n"), from: at, to: at };
+    }
+    if (!this.#composing) this.#take();
+    const [from, to] = [note.anchor, note.head].sort((a, b) => a - b).map((byte) => lettersOf(note.placeOf(byte)));
+    return { text: lines.join("\n"), from, to };
+  }
+
+  /** What is being composed is written as it is now, as when a button sends it. */
+  settle() {
+    if (!this.#composing) return;
+    const { line } = this.note.placeOf(this.note.head);
+    if (this.#isIn(line, getSelection().focusNode)) this.#composed("");
+    else this.#recover();
+  }
+
+  /** Whether what is composed is all in a line. */
+  #isIn(line, node) {
+    return this.note.anchor === this.note.head && this.#lines[line].contains(node);
   }
 
   #byteOf(node, offset) {
@@ -336,6 +436,7 @@ export class Editor {
   /** What is selected inside of one line stays as it is, so that a bold word is selected without its marks. One that starts or ends where the line does, and has all that is seen of it, is the whole line, as when a browser selects all. */
   #past({ line, at }, other) {
     const element = this.#lines[line];
+    if (isRow(element) && line === other.line) return { line, at: boxAt(element, at).at };
     const past = pastHidden(element, at);
     if (line !== other.line || at === other.at) return { line, at: past };
     const size = element.textContent.length;
@@ -346,13 +447,11 @@ export class Editor {
 
   /** The link that the mouse opens: one where the cursor is not, or any with the command key. With alt the cursor goes in it. */
   #linkOf({ target, clientX, clientY, button, altKey, shiftKey, ctrlKey, metaKey }) {
-    if (this.#onLink && !button && target.classList.contains("rubric-card")) {
-      const { line } = this.#placeOf(target.parentNode, 0);
-      const { text } = this.note.lines[line];
-      return this.note.linkAt(this.note.byteOf({ line, at: text.length - text.trimStart().length }) + 1);
+    if (this.#onLink && button <= 0 && target.matches(".rubric-card:not(.rubric-drawn)")) {
+      return { from: target, text: target.target };
     }
     // A link always has a style, so it is never a text alone in its line.
-    if (!this.#onLink || button || altKey || shiftKey || target.parentNode?.parentNode?.parentNode !== this.#root) return null;
+    if (!this.#onLink || button > 0 || altKey || shiftKey || !this.#isPart(target)) return null;
     const byte = this.#byteAt(clientX, clientY);
     const link = byte === null ? null : this.note.linkAt(byte);
     if (!link || (isMac ? metaKey : ctrlKey)) return link;
@@ -361,9 +460,22 @@ export class Editor {
     return this.#marks || isInside ? null : link;
   }
 
+  /** Says in the page whether a press opens the link that is under the mouse. */
+  #follow(event) {
+    this.#over = event;
+    this.#root.classList.toggle("rubric-opens", Boolean(this.#linkOf(event)));
+  }
+
+  /** Whether a node of the page is a part of a line that has a style. */
+  #isPart(target) {
+    const around = target.parentElement;
+    const line = around?.classList.contains("rubric-box") ? around.parentElement : around;
+    return !target.classList.contains("rubric-box") && line?.parentElement?.parentElement === this.#root;
+  }
+
   /** The link under the mouse that has a card which is not in its line. */
   #peekOf({ target, clientX, clientY }) {
-    if (this.#marks || this.#composing || this.#cards.isEmpty || !this.#root.contains(target) || target.parentNode?.parentNode?.parentNode !== this.#root) return null;
+    if (this.#marks || this.#composing || this.#cards.isEmpty || !this.#isPart(target)) return null;
     if (target.parentNode.querySelector(":scope > .rubric-card")) return null;
     const byte = this.#byteAt(clientX, clientY);
     const link = byte === null ? null : this.note.linkAt(byte);
@@ -383,19 +495,48 @@ export class Editor {
     let first = 0;
     let isLost = this.#isPast;
     const before = this.#composing ? this.#before : null;
+    const isResized = this.#root.clientWidth !== this.#width;
+    this.#width = this.#root.clientWidth;
+    const tables = new Map();
     for (const part of before?.parts ?? this.#root.children) {
       const count = before?.lines.get(part)?.size ?? part.childElementCount;
       if (this.#isSeen(part)) {
+        let columns = 0;
         for (const [i, look] of note.look(first, count, this.#near).entries()) {
           const line = first + i;
+          const row = this.#rowOf(line, look);
+          columns = Math.max(row?.count ?? 0, look.style & this.#bit("header") ? 0 : columns);
+          if (row) row.count = columns;
           // The browser changes the lines where something is composed, and can join them with the ones around.
           if (before && line >= before.from - 1 && line <= before.to + 1) continue;
-          isLost = this.#dressLine(line, look) || isLost;
+          const isNew = this.#dressLine(line, row ? { ...look, parts: row.parts } : look, row);
+          isLost ||= isNew;
+          if (row && (isNew || isResized)) tables.set(rowsOf(this.#lines[line])[0], part);
         }
       }
       first += count;
     }
+    for (const [row, part] of tables) {
+      const rows = rowsOf(row);
+      const left = Math.max(...rows.map((one) => this.#slid.get(one) ?? one.scrollLeft));
+      for (const one of rows) this.#slid.delete(one);
+      fit(rows, part.clientWidth, left);
+    }
     if (isLost && !this.#composing && !this.#pressing && document.activeElement === this.#root) this.#select();
+    // The cursor can be in the link now, with the mouse still.
+    if (this.#root.classList.contains("rubric-opens")) this.#follow(this.#over);
+  }
+
+  #bit(name) {
+    return 1 << this.note.styles.indexOf(name);
+  }
+
+  /** The cells of a line of a table, or null if it is not one. The rule has none. */
+  #rowOf(index, { style, parts }) {
+    if (this.#marks || !(style & this.#bit("table")) || style & this.#bit("rule")) return null;
+    const cells = this.note.cellsOf(index);
+    const cursor = this.#near && this.#near[0] === this.#near[1] ? this.#near[0] - this.note.byteOf({ line: index, at: 0 }) : -1;
+    return cells.length ? { parts: cellsOf(parts, cells, cursor), count: cells.length } : null;
   }
 
   #isSeen(part) {
@@ -408,34 +549,44 @@ export class Editor {
   }
 
   /** Answers whether the cursor may have been lost, because its text was drawn again. */
-  #dressLine(index, { style, parts }) {
+  #dressLine(index, { style, parts }, row) {
     const line = this.#lines[index];
     const names = (bits) => this.note.styles.filter((_, i) => bits & 1 << i).map((name) => `rubric-${name}`).join(" ");
     const isWords = (bits) => !["fence", "code", "mark"].some((name) => bits & 1 << this.note.styles.indexOf(name));
-    const pictures = this.#picturesIn(index, parts);
-    const card = this.#cardIn(index, parts);
-    const key = `${card?.path} ${style} ${parts.map((part) => `${part.text.length} ${part.style}`)} ${pictures.map(({ text }) => text)}`;
+    const pictures = this.#picturesIn(index, parts, style);
+    const card = row ? null : this.#cardIn(index, parts);
+    const key = `${row?.count} ${card?.path} ${style} ${parts.map((part) => `${part.text.length} ${part.style}`)} ${pictures.map(({ text, found }) => `${text} ${Boolean(found)}`)}`;
     const old = this.#looks.get(line);
-    const isNew = old ? old !== key : style || parts.some((part) => part.style);
+    const isNew = old ? old.key !== key : style || parts.some((part) => part.style);
+    const nodes = isNew ? parts.map((part) => drawPart(part, names, isWords)) : old?.nodes ?? [];
     if (isNew) {
       line.className = names(style);
+      line.classList.toggle("rubric-row", Boolean(row));
       check(line, isWords(style));
-      if (parts.length) line.replaceChildren(...parts.map((part) => drawPart(part, names, isWords)));
-      for (const { text, found, first, last } of pictures) {
-        const words = first === last ? "" : parts.slice(first, last + 1).filter(({ hides }) => !hides).map((part) => part.text).join("");
-        line.childNodes[last].append(drawPicture(found, words, () => {
+      if (parts.length) line.replaceChildren(...(row ? boxesOf(parts, nodes, row.count) : nodes));
+      for (const { text, found, words, last } of pictures.filter((one) => one.found)) {
+        nodes[last].append(drawPicture(found, words, () => {
           this.#failed.add(text);
           if (!this.#composing) this.#dress();
         }));
       }
-      if (card) line.append(this.#cards.draw(card.path, card.text));
+      for (const { path, words, text } of [...pictures.filter(({ found }) => !found), ...(card ? [card] : [])]) line.append(this.#cards.draw(path, words || text, text));
     }
-    this.#looks.set(line, key);
-    for (const [i, { style: has, hides }] of parts.entries()) {
+    this.#looks.set(line, { key, nodes });
+    const link = 1 << this.note.styles.indexOf("link");
+    let byte = this.note.byteOf({ line: index, at: 0 });
+    for (const [i, { style: has, hides, size }] of parts.entries()) {
       const isPicture = pictures.some(({ first, last, isAway }) => isAway && first <= i && i <= last);
-      if (has) line.childNodes[i].classList.toggle("rubric-hidden", hides || isPicture);
+      const node = nodes[i];
+      if (has) node.classList.toggle("rubric-hidden", hides || isPicture);
+      if (has & link) {
+        const says = this.#missing.size ? this.#missing.get(this.note.linkAt(byte + 1)?.text.trim()) : undefined;
+        node.classList.toggle("rubric-missing", says !== undefined);
+        node.title = says ?? "";
+      }
+      byte += size;
     }
-    line.classList.toggle("rubric-blank", parts.length > 0 && !pictures.length && parts.every(({ hides }) => hides));
+    line.classList.toggle("rubric-blank", parts.length > 0 && !row && !pictures.length && parts.every(({ hides }) => hides));
     return isNew;
   }
 
@@ -453,10 +604,10 @@ export class Editor {
     return path ? { ...alone, path } : null;
   }
 
-  /** The pictures of a line that can be loaded, with the first and the last of the parts where each one is written. */
-  #picturesIn(index, parts) {
+  /** The pictures of a line that can be loaded, with the first and the last of the parts where each one is written. One that the program has not is what a plugin says of it: another picture, or the `path` of a card, which has no room in a table. */
+  #picturesIn(index, parts, looks) {
     const { note } = this;
-    const bit = 1 << note.styles.indexOf("picture");
+    const [bit, mark, table] = ["picture", "mark", "table"].map((name) => 1 << note.styles.indexOf(name));
     if (!parts.some(({ style }) => style & bit)) return [];
     const [low, high] = this.#near ? [Math.min(...this.#near), Math.max(...this.#near)] : [1, 0];
     const pictures = [];
@@ -470,13 +621,19 @@ export class Editor {
         const link = note.linkAt(next + 1);
         if (!link || link.to <= next) break;
         next = link.to;
-        const found = this.#failed.has(link.text) ? null : this.#pictureOf(link.text);
         const isAway = low > high || high < link.from || low > link.to;
-        pictures.push({ ...link, found: typeof found === "string" ? { src: found } : found, first: i, last: i, isAway });
+        const hasFailed = this.#failed.has(link.text);
+        const own = hasFailed ? null : this.#pictureOf(link.text);
+        const path = own || hasFailed || this.#marks || looks & table ? "" : this.#cards.pathOf(link.from + 1, !isAway);
+        const found = own ?? this.#cards.pictureOf(path);
+        pictures.push({ ...link, found: typeof found === "string" ? { src: found } : found, path, first: i, last: i, isAway });
       }
       start = end;
     }
-    return pictures.filter(({ found }) => found);
+    return pictures.filter(({ found, path }) => found || path).map((one) => {
+      const words = one.first === one.last ? "" : parts.slice(one.first, one.last + 1).filter(({ hides, style }) => !hides && !(style & mark)).map((part) => part.text).join("");
+      return { ...one, words };
+    });
   }
 
   /** Between lines, as when the note gets the keys, a browser would compose outside of them. */
@@ -508,7 +665,7 @@ export class Editor {
     if (!this.#root.contains(focusNode)) return null;
     const cursor = document.createRange();
     cursor.setStart(focusNode, focusOffset);
-    return cursor.getClientRects()[0] ?? focusNode.getBoundingClientRect();
+    return cursor.getClientRects()[0] ?? (focusNode.nodeType === Node.TEXT_NODE ? focusNode.parentElement : focusNode).getBoundingClientRect(); // a text that is not seen has none
   }
 
   /** Goes to the end of the row that is seen, or to its start. A sign, as the one of a list, is a box where the browser would stay. */
@@ -548,7 +705,10 @@ export class Editor {
     if (card && !down && y < card.bottom + cursor.height / 2) y = card.top - cursor.height / 2;
     const { offsetNode, offset } = document.caretPositionFromPoint(this.#column, y) ?? {};
     if (offsetNode === this.#root || offsetNode?.parentNode === this.#root) return false;
-    const place = this.#placeOf(offsetNode, offset);
+    const { line } = note.placeOf(note.head);
+    // One that is higher than the window has the other line outside of it.
+    const isFar = card && (y < 0 || y >= innerHeight) && this.#lines[line + (down ? 1 : -1)];
+    const place = isFar ? { line: line + (down ? 1 : -1), at: 0 } : this.#placeOf(offsetNode, offset);
     if (!place) return false;
     const head = note.byteOf(this.#past(place, extend ? note.placeOf(note.anchor) : place));
     if (down ? head <= note.head : head >= note.head) return false;
@@ -557,11 +717,85 @@ export class Editor {
     return true;
   }
 
+  /** Goes up or down in a table, into one or out of it, by its rows. Answers false where there is none. */
+  #goInTable(down, extend) {
+    this.#take();
+    const { note } = this;
+    const cursor = this.#cursor();
+    const { line, at } = note.placeOf(note.head);
+    const own = this.#lines[line];
+    const step = down ? 1 : -1;
+    let next = line + step;
+    if (this.#lines[next]?.matches(".rubric-table.rubric-blank")) next += step; // its rule
+    const target = this.#lines[next];
+    const box = isRow(own) ? boxAt(own, at).box : null;
+    if (!cursor || !box && !(target && isRow(target))) return false;
+    const wordsOf = (node) => {
+      const words = document.createRange();
+      words.selectNodeContents(node);
+      return words.getBoundingClientRect();
+    };
+    const { top, bottom } = wordsOf(box ?? own);
+    // Between two lines of the same words the browser knows on which one the cursor is.
+    if (down ? bottom > cursor.bottom + cursor.height / 2 : top < cursor.top - cursor.height / 2) return false;
+    if (!target) {
+      if (!extend) this.#draw(note.inTable(down ? LEAVE_DOWN : LEAVE_UP));
+      return true;
+    }
+    const x = this.#column ?? cursor.left;
+    let into = target;
+    if (isRow(target)) {
+      const boxes = [...target.querySelectorAll(":scope > .rubric-box")].filter((one) => !isLacking(one));
+      const its = box ? [...own.querySelectorAll(":scope > .rubric-box")].indexOf(box) : boxes.findIndex((one) => x < one.getBoundingClientRect().right);
+      into = boxes[its] ?? boxes.at(-1);
+    }
+    into.scrollIntoView({ block: "nearest" }); // no place out of the window can be found
+    const { left, right } = into.getBoundingClientRect();
+    const words = wordsOf(into);
+    const y = down ? words.top + 5 : words.bottom - 5;
+    const { offsetNode, offset } = document.caretPositionFromPoint(Math.max(left + 1, Math.min(x, right - 1)), y) ?? {};
+    const place = into.contains(offsetNode) ? this.#placeOf(offsetNode, offset) : this.#placeOf(into, 0);
+    const head = note.byteOf(this.#past(place, extend ? note.placeOf(note.anchor) : place));
+    note.select(extend ? note.anchor : head, head);
+    this.#show();
+    return true;
+  }
+
+  #goToCell(box) {
+    const row = box.parentNode;
+    this.#draw(this.note.toCell(this.#lines.indexOf(row), [...row.querySelectorAll(":scope > .rubric-box")].indexOf(box)));
+  }
+
+  /** A press in a cell that its row lacks writes it. What was pressed can be drawn again by now, so it is found by its place. */
+  #clickCell({ clientX, clientY }) {
+    if (this.#stop.signal.aborted) return;
+    const box = document.elementFromPoint(clientX, clientY)?.closest(".rubric-box");
+    if (box && this.#root.contains(box) && isLacking(box) && this.note.anchor === this.note.head) this.#goToCell(box);
+  }
+
+  /** Does what a button of a table says for the cell of a box, and answers the box where the cursor is then. */
+  #changeTable(box, what) {
+    this.settle();
+    if (!this.#lines.includes(box.parentNode)) return null;
+    this.#root.focus({ preventScroll: true });
+    this.#goToCell(box);
+    this.#draw(this.note.inTable(what));
+    const { line, at } = this.note.placeOf(this.note.head);
+    const row = this.#lines[line];
+    return isRow(row) ? boxAt(row, at).box : null;
+  }
+
   /** A part that comes into view gets its real height some frames later, and moves what is below. */
   #scroll(frames = 3) {
     const cursor = this.#cursor();
     if (!cursor) return;
     let { top, bottom } = cursor;
+    const row = this.#lines[this.note.placeOf(this.note.head).line];
+    if (row.classList.contains("rubric-wide")) {
+      const { left, right } = row.getBoundingClientRect();
+      const beside = 12; // the space at the sides of a cell
+      row.scrollLeft += Math.min(cursor.left - left - beside, Math.max(cursor.left - right + beside, 0));
+    }
     let isFar = false;
     let isMoved = false;
     // What scrolls can be the root or something around it.
@@ -598,8 +832,10 @@ export class Editor {
     this.#root.replaceChildren(this.#parts(this.#lines));
   }
 
-  #draw(change) {
+  /** Draws what an edit changed. One that is undone was already in line. */
+  #draw(change, isUndone = false) {
     this.#redraw(change);
+    if (change?.added && !isUndone) this.#redraw(this.note.align());
     this.#show();
     if (!change?.added) return;
     this.#onChange();
@@ -613,7 +849,11 @@ export class Editor {
       const lines = this.note.lines.slice(first, first + added).map(drawLine);
       const part = old[0].parentNode;
       const fresh = document.createDocumentFragment();
-      for (const line of lines) fresh.append(line);
+      const left = Math.max(...old.map((line) => this.#slid.get(line) ?? line.scrollLeft));
+      for (const line of lines) {
+        fresh.append(line);
+        this.#slid.set(line, left);
+      }
       old[0].before(fresh);
       for (const line of old) {
         const its = line.parentNode;
@@ -641,17 +881,17 @@ export class Editor {
   }
 
   /** When nothing is left in a line, Chrome can join it with the ones around, so these are drawn too. */
-  #drawAround({ first, removed, added }) {
+  #drawAround({ first, removed, added }, isUndone) {
     const above = Math.min(first, 1);
     const around = above + Math.min(this.note.lines.length - first - added, 1);
-    this.#draw({ first: first - above, removed: removed + around, added: added + around });
+    this.#draw({ first: first - above, removed: removed + around, added: added + around }, isUndone);
   }
 
   /** Chrome drops a composition over several lines without a word, after it changed the page. */
   #recover() {
     if (!this.#composing) return;
     this.#restore();
-    this.#drawAround(this.note.insert(""));
+    this.#drawAround(this.note.insert(""), true);
   }
 
   #input(event) {
@@ -667,21 +907,25 @@ export class Editor {
       const [range] = event.getTargetRanges();
       note.select(this.#byteOf(range.startContainer, range.startOffset), this.#byteOf(range.endContainer, range.endOffset));
     }
-    if (type === "historyUndo") this.#draw(note.undo());
-    else if (type === "historyRedo") this.#draw(note.redo());
-    else if (type.startsWith("delete")) this.#draw(note.erase(/Line/.test(type) ? LINE : /Word/.test(type) ? WORD : LETTER, type.endsWith("Forward")));
+    if (type === "historyUndo") this.#draw(note.undo(), true);
+    else if (type === "historyRedo") this.#draw(note.redo(), true);
+    else if (type.startsWith("delete")) this.#draw(type === "deleteContentBackward" && this.#options.pair(ERASES) || note.erase(/Line/.test(type) ? LINE : /Word/.test(type) ? WORD : LETTER, type.endsWith("Forward")));
+    else if (type === "insertLineBreak") this.#draw(note.inTable(BELOW) ?? note.insert("\n"));
     else if (type === "insertParagraph") {
       if (this.#isHeld || !this.#onEnter()) this.#draw(note.enter());
     }
     else {
-      const text = type === "insertLineBreak" ? "\n" : event.data ?? event.dataTransfer?.getData("text/plain");
-      if (type.startsWith("insert") && text) this.#draw(note.insert(text));
+      const text = event.data ?? event.dataTransfer?.getData("text/plain");
+      const isTyped = type === "insertText" && [...text ?? ""].length === 1;
+      if (type.startsWith("insert") && text) this.#draw(isTyped && this.#options.pair(text) || note.insert(text));
+      const closed = isTyped && this.#options.pair(WROTE);
+      if (closed) this.#draw(closed);
     }
   }
 
   #key(event) {
     this.#isHeld = event.altKey || event.ctrlKey || event.metaKey;
-    if (event.isComposing) return;
+    if (event.isComposing || event.defaultPrevented) return; // the program can take a key before the note
     this.#recover();
     const { key, altKey, ctrlKey, metaKey, shiftKey } = event;
     const { note } = this;
@@ -691,12 +935,18 @@ export class Editor {
     if (!isUpOrDown && key !== "Shift") this.#column = null;
     if (command && !altKey && (letter === "z" || letter === "y" && !isMac)) {
       event.preventDefault();
-      this.#draw(shiftKey || letter === "y" ? note.redo() : note.undo());
+      this.#draw(shiftKey || letter === "y" ? note.redo() : note.undo(), true);
     } else if (key === "Enter" && shiftKey && event.keyCode !== 229) {
       // Safari says the same of it as of Enter alone. A key that ends what is composed is 229.
       event.preventDefault();
       this.#take();
-      this.#draw(note.insert("\n"));
+      this.#draw(note.inTable(BELOW) ?? note.insert("\n"));
+    } else if (key === "Tab" && !altKey && !ctrlKey && !metaKey) {
+      this.#take();
+      const change = note.inTable(shiftKey ? PREVIOUS : NEXT);
+      if (!change) return;
+      event.preventDefault();
+      this.#draw(change);
     } else if (command && letter === "a") {
       // A browser leaves out the marks that hide at the two ends.
       event.preventDefault();
@@ -708,18 +958,20 @@ export class Editor {
       // The core moves, because a browser and a window do not agree on what one emoji is.
       event.preventDefault();
       this.#take();
-      note.move(isMac && metaKey ? LINE : (isMac ? altKey : ctrlKey) ? WORD : LETTER, key === "ArrowRight", shiftKey);
-      this.#show();
+      this.#draw(note.move(isMac && metaKey ? LINE : (isMac ? altKey : ctrlKey) ? WORD : LETTER, key === "ArrowRight", shiftKey));
     } else if ((key === "Home" || key === "End") && !altKey && !ctrlKey && !metaKey) {
       event.preventDefault();
-      this.#goToEdge(key === "End", shiftKey);
+      this.#take();
+      if (isRow(this.#lines[note.placeOf(note.head).line])) this.#draw(note.move(LINE, key === "End", shiftKey));
+      else this.#goToEdge(key === "End", shiftKey);
     } else if (isUpOrDown) {
       if (this.#column === null) {
         this.#column = this.#cursor()?.left ?? null;
         this.#isColumnLost = false;
       }
       const down = key === "ArrowDown";
-      if ((this.#isColumnLost || this.#cardBeside(down)) && this.#goUpOrDown(down, shiftKey)) event.preventDefault();
+      if (this.#goInTable(down, shiftKey)) event.preventDefault();
+      else if ((this.#isColumnLost || this.#cardBeside(down)) && this.#goUpOrDown(down, shiftKey)) event.preventDefault();
     }
   }
 
@@ -778,6 +1030,7 @@ export class Editor {
     const change = this.note.settle(place, text ?? "");
     if (!change?.added) return;
     this.#redraw(change);
+    this.#redraw(this.note.align());
     // The keys can be in another part of the page by now.
     if (document.activeElement === this.#root) this.#show();
     else this.#dress();
@@ -798,12 +1051,12 @@ export class Editor {
     const { line } = note.placeOf(note.head);
     const { focusNode, focusOffset } = getSelection();
     // Safari takes an empty line out of the page and writes in its place, and it can write beside a line.
-    if (note.anchor !== note.head || !this.#lines[line].contains(focusNode)) {
+    if (!this.#isIn(line, focusNode)) {
       this.#restore();
       this.#drawAround(note.insert(data));
       return;
     }
-    const cursor = this.#byteOfWritten(line, focusNode, focusOffset);
+    const cursor = this.#lettersBefore(line, focusNode, focusOffset);
     const before = [...note.lines[line].text];
     const after = [...this.#lines[line].textContent];
     const head = [...note.lines[line].text.slice(0, note.placeOf(note.head).at)].length;
@@ -812,17 +1065,21 @@ export class Editor {
     let end = 0;
     while (end < Math.min(before.length, after.length) - start && before.at(-1 - end) === after.at(-1 - end)) end++;
     this.#restore();
+    let change = null;
     const byteAt = (letters) => note.byteOf({ line, at: before.slice(0, letters).join("").length });
     if (before.join("") !== after.join("")) {
       note.select(byteAt(start), byteAt(before.length - end));
-      note.insert(after.slice(start, after.length - end).join(""));
+      change = note.insert(after.slice(start, after.length - end).join(""));
     }
-    const at = note.byteOf({ line, at: cursor });
-    note.select(at, at);
-    this.#drawAround({ first: line, removed: 1, added: 1 });
+    // A style that waited for it added its marks, and then the cursor is already between them.
+    if (note.lines[line].text === after.join("")) {
+      const at = note.byteOf({ line, at: cursor });
+      note.select(at, at);
+    }
+    this.#drawAround(change?.added ? change : { first: line, removed: 1, added: 1 });
   }
 
-  #byteOfWritten(line, node, offset) {
+  #lettersBefore(line, node, offset) {
     const before = document.createRange();
     before.setStart(this.#lines[line], 0);
     before.setEnd(node, offset);

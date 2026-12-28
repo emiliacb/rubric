@@ -32,14 +32,18 @@ After `[[any wo` Rubric asks `GET /notes/find?q=any%20wo`. The answer is a list:
 [{ "title": "Any words", "text": "said beside it", "insert": "any-words" }]
 ```
 
-- `insert` goes between `starts` and `ends`. Without it the title does. `text` can be left out.
+- `insert` goes between `starts` and `ends`. Without it the title does. `text` is seen in small letters below the title, and can be left out.
+- `post` is a path that Rubric asks with POST when that option is chosen, for a plugin that has to prepare what the link leads to. What it answers is not used.
+- `{ "options": [...], "help": "# for a part" }` is a list with a line of help below it.
+- `{ "title": "Text shown", "text": "Any words" }` is for where there is nothing to choose: it is only seen, and Enter leaves the link.
+- With `ends`, what is started closes itself: after `[[` there is `[[]]`, with the cursor inside. To write the end goes over it, and Backspace between the two erases both. In a code nothing is closed or asked.
 - Without `ends`, as for `@`, the words end at a blank, and `starts` has to be the first of its word.
 - At most 100 options are seen. If one is wrong, as with a line break, none is.
 - It is asked at each key, up to 200 bytes of words. An answer to an older question is not used.
 
 ## Card: what a link leads to
 
-A link gets a card if it starts with `starts`, or if its address does. Rubric asks `GET /notes/page?of=https%3A%2F%2Fx.org`. The answer is a card, or `null` for none:
+A link gets a card if it starts with `starts`, or if its address does. With `"starts": "!["` only the pictures that the program has not get one, so `![words](address)` shows a page. Rubric asks `GET /notes/page?of=https%3A%2F%2Fx.org`. The answer is a card, or `null` for none:
 
 ```json
 { "title": "A page", "text": "what it is about", "picture": "a-page.png", "isVideo": true }
@@ -47,6 +51,9 @@ A link gets a card if it starts with `starts`, or if its address does. Rubric as
 
 - Only `title` is needed. `picture` is an address that the program's `picture` understands, as in `![](a-page.png)`.
 - A link that is alone in its line has its card below it, and is asked when it comes into view. Another one shows it while the mouse rests on it, or in a page after a touch.
+- `{ "title": "A photo", "picture": "a.png", "isPicture": true, "width": 1200, "height": 630 }` says that the address of a `![words](address)` leads to a picture, which is seen as any other one, and not as a card. With its size nothing below it moves when it is loaded.
+- The card of a `![words](address)` is below its line, also among other words, and its words hide while the cursor is away. With `null` it is a link. `![[a note]]` is the same for a note: with `"starts": "![["` only these ones get a card.
+- `{ "title": "A note", "isDrawn": true }` says that the program draws it, as high as it is: `drawn(path)` gives a node in a page, and `HasField::drawn` an element in a window. The program changes it later by itself, and has its presses.
 - Each path is asked once for as long as the editor is there. An address that is being written is asked when the cursor leaves it.
 - A card has the same height before it arrives, so nothing moves.
 

@@ -31,8 +31,10 @@
   };
   /** The next text that is written comes from an address that cannot be, which is a trap. */
   window.breakNext = () => {
-    const { rubric_insert } = core;
-    core.rubric_insert = (note, at, size, ...rest) => rubric_insert(note, 0, size, ...rest);
+    for (const name of ["rubric_insert", "rubric_insert_in_cell"]) {
+      const insert = core[name];
+      core[name] = (note, at, size, ...rest) => insert(note, 0, size, ...rest);
+    }
   };
   window.start = async (text, options) => {
     window.links = [];

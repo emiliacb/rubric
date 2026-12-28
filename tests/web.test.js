@@ -18,7 +18,11 @@ const note = () => browser.value("({ text: note.text, at: [note.anchor, note.hea
 const both = () => browser.value('[[...document.querySelectorAll("#note > div > div")].map((line) => line.textContent).join("\\n"), coreText()]');
 
 /** The text of each line without what hides. */
-const seen = () => browser.value(`[...document.querySelectorAll("#note > div > div")].map((line) => [...line.childNodes].filter(({ classList }) => !classList?.contains("rubric-hidden")).map(({ textContent }) => textContent).join("")).join("\\n")`);
+const seen = () => browser.value(`[...document.querySelectorAll("#note > div > div")].map((line) => {
+  const copy = line.cloneNode(true);
+  for (const part of copy.querySelectorAll(".rubric-hidden")) part.remove();
+  return copy.textContent;
+}).join("\\n")`);
 
 for (const { name, do: steps, text, at, seen: left } of cases) {
   test(name, async () => {
@@ -216,37 +220,279 @@ test("the cursor stays in the screen when what scrolls is around the note", asyn
   }
 });
 
-test("a table has its columns in line, and is seen as it is written where the cursor is", async () => {
-  const text = "x\n| one | two |\n|--|:-:|\n| **a longer one** | |\n|a|b\n\ny";
-  await start(text);
-  const rows = () => browser.value('[...document.querySelectorAll("#note .rubric-table")].map((row) => [...row.querySelectorAll(".rubric-bar")].slice(0, 2).map((bar) => Math.round(bar.getBoundingClientRect().left)))');
-  const [first, ...others] = await rows();
-  expect(first[1]).toBeGreaterThan(first[0] + 80);
-  for (const row of others) expect(row).toEqual(first);
-  expect(await seen()).toBe("x\nonetwo\n\na longer one \nab\n\ny");
-  const lines = () => browser.value('[...document.querySelectorAll("#note > div > div")].map((line) => line.offsetTop)');
-  const before = await lines();
-  await mouse("mousePressed", await place("two", 1));
-  await mouse("mouseReleased", await place("two", 1));
+const pressAt = async (at) => {
+  for (const type of ["mousePressed", "mouseReleased"]) await mouse(type, at);
   await browser.value(FRAME);
-  expect((await note()).at).toEqual([11, 11]);
-  expect(await seen()).toBe(text);
-  expect(await lines()).toEqual(before);
-  await browser.type("x");
-  await browser.key("up");
-  await browser.value(FRAME);
-  expect(await seen()).toBe("x\nonetxwo\n\na longer one \nab\n\ny");
-  // Each step is a line further, whatever the browser does with rows.
-  for (const line of [1, 2, 3, 4, 5, 6]) {
-    await browser.key("down");
+};
+const keys = async (...names) => {
+  for (const name of names) {
+    await browser.key(name);
     await browser.value(FRAME);
-    expect(await browser.value("note.placeOf(note.head).line")).toBe(line);
   }
-  await browser.key("up");
+};
+/** The left, the top, the width and the height of each cell, by rows. */
+const cells = () => browser.value('[...document.querySelectorAll("#note .rubric-row")].map((row) => [...row.querySelectorAll(".rubric-box")].map((box) => { const { left, top, width, height } = box.getBoundingClientRect(); return [left, top, width, height].map(Math.round); }))');
+const middle = ([left, top, width, height]) => [left + width / 2, top + height / 2];
+/** The text with "^" where the cursor is, also in the page. */
+const withCursor = async () => {
   await browser.value(FRAME);
-  expect(await browser.value("note.placeOf(note.head).line")).toBe(5);
-  await browser.value("note.select(5, 5), editor.replace(5, 6, '')");
-  expect((await both())[0]).toBe("x\n| oe | txwo |\n|--|:-:|\n| **a longer one** | |\n|a|b\n\ny");
+  const [page, core] = await both();
+  expect(page).toBe(core);
+  const [text, [anchor, head]] = await browser.value("[note.text, [note.anchor, note.head]]");
+  expect(anchor).toBe(head);
+  const bytes = Buffer.from(text);
+  return `${bytes.subarray(0, head)}^${bytes.subarray(head)}`;
+};
+const EMPTY = "|     |     |\n| --- | --- |\n|     |     |";
+
+test("a table has its columns in line, and is seen with its cells also where the cursor is", async () => {
+  await start("x\n| one | two |\n|--|:-:|\n| **a longer one** | |\n|a|b\n||\n\ny");
+  const before = await cells();
+  expect(before.map((row) => row.length)).toEqual([2, 2, 2, 2]);
+  for (const row of before) {
+    expect(row.map(([left, , width]) => [left, width])).toEqual(before[0].map(([left, , width]) => [left, width]));
+    for (const [, , width, height] of row) expect(width > 40 && height > 20).toBe(true);
+  }
+  expect(await seen()).toContain("onetwo\n\na longer one\nab\n\n\ny");
+  await pressAt(await place("two", 1));
+  expect((await note()).at).toEqual([11, 11]);
+  expect(await cells()).toEqual(before);
+  await pressAt(await place("longer", 1));
+  expect((await browser.value('document.querySelectorAll("#note .rubric-row")[1].innerText')).trim()).toBe("**a longer one**");
+  expect(browser.errors).toEqual([]);
+});
+
+test("a new table starts in its first cell, and is written with the keys", async () => {
+  await browser.value('editor.format("table")');
+  expect(await withCursor()).toBe("| ^    |     |\n| --- | --- |\n|     |     |\n");
+  const boxes = (await cells()).flat();
+  expect(boxes).toHaveLength(4);
+  for (const [, , width, height] of boxes) expect(width > 40 && height > 20).toBe(true);
+  await browser.type("hola");
+  await keys("tab");
+  await browser.type("hola");
+  expect(await withCursor()).toBe("| hola | hola^ |\n| ---- | ---- |\n|      |      |\n");
+  await keys("tab");
+  await browser.type("a | b");
+  expect(await withCursor()).toBe("| hola   | hola |\n| ------ | ---- |\n| a \\| b^ |      |\n");
+  await keys("tab", "tab");
+  await browser.type("日本 👩‍👩‍👧");
+  expect(await withCursor()).toBe("| hola    | hola |\n| ------- | ---- |\n| a \\| b  |      |\n| 日本 👩‍👩‍👧^ |      |\n");
+  await keys("shift+tab", "shift+tab", "shift+tab");
+  expect(await withCursor()).toStartWith("| hola    | hola^ |");
+  await keys("enter");
+  await browser.type("x");
+  expect(await withCursor()).toContain("| a \\| b  | x^    |");
+  expect(browser.errors).toEqual([]);
+});
+
+test("a blank after the words of a cell is seen while it is written", async () => {
+  await start(EMPTY);
+  await pressAt(middle((await cells())[1][1]));
+  await browser.type("a ");
+  const left = () => browser.value('getSelection().getRangeAt(0).getClientRects()[0].left');
+  await browser.value(FRAME);
+  const wide = await left();
+  expect(await withCursor()).toBe("|     |     |\n| --- | --- |\n|     | a ^  |");
+  await browser.key("backspace");
+  await browser.value(FRAME);
+  expect(wide - await left()).toBeGreaterThan(2);
+  await browser.type(" b");
+  expect(await withCursor()).toBe("|     |     |\n| --- | --- |\n|     | a b^ |");
+});
+
+test("each step in a table is undone at once", async () => {
+  await start(`${EMPTY}\n`);
+  await pressAt(middle((await cells())[0][0]));
+  await browser.type("one two");
+  await keys("tab");
+  await browser.type("x");
+  await keys("backspace");
+  const steps = [];
+  for (let i = 0; i < 5; i++) {
+    await keys("cmd+z");
+    steps.push((await withCursor()).split("\n")[0]);
+  }
+  expect(steps).toEqual(["| one two | x^   |", "| one two | ^    |", "| one^ |     |", "| ^    |     |", "| ^    |     |"]);
+  await keys("cmd+shift+z", "cmd+shift+z");
+  expect((await withCursor()).split("\n")[0]).toBe("| one two^ |     |");
+  expect(browser.errors).toEqual([]);
+});
+
+test("the arrows go from cell to cell, and leave the table by its edges", async () => {
+  const text = "above\n| a | bc |\n| - | - |\n| d | |\n\nbelow";
+  for (const [from, names, at] of [
+    [0, ["down"], "| ^a"],
+    [8, ["down"], "| ^d"],
+    [8, ["down", "down"], "| d | |\n^\n"],
+    [8, ["up"], "a^bove"],
+    [9, ["right", "right", "right", "right"], "| ^d"],
+    [12, ["down"], "| d | ^|"],
+    [12, ["down", "up"], "| a | ^bc"],
+    [28, ["left"], "bc^ |"],
+    [28, ["right", "right", "right"], "| d | |\n^\n"],
+    [35, ["up"], "| ^d"],
+    [8, ["left"], "above^\n"],
+    [12, ["end"], "bc^ |"],
+    [14, ["home"], "| ^bc"],
+  ]) {
+    await start(text);
+    await browser.value(`editor.select(${from}, ${from})`);
+    await browser.value(FRAME);
+    await keys(...names);
+    expect({ from, names, at: (await withCursor()).includes(at) ? at : await withCursor() }).toEqual({ from, names, at });
+    expect(await browser.value("note.text")).toBe(text);
+  }
+  await start("| a |\n| - |");
+  await browser.value("editor.select(2, 2)");
+  await keys("down");
+  expect(await withCursor()).toBe("| a |\n| - |\n^");
+  await browser.type("b");
+  expect(await withCursor()).toBe("| a |\n| - |\n\nb^");
+  await start("| a |\n| - |");
+  await browser.value("editor.select(2, 2)");
+  await keys("up");
+  expect(await withCursor()).toBe("^\n| a |\n| - |");
+  expect(browser.errors).toEqual([]);
+});
+
+test("up and down go by the lines of a cell that folds", async () => {
+  await start(`| a | b |\n| - | - |\n| ${"many words ".repeat(30)}| c |\n| d | e |`);
+  await browser.value("editor.select(3, 3)"); // at the start of a line that folds, the end of the one above is the same place
+  await browser.value(FRAME);
+  const lines = [];
+  for (let i = 0; i < 4; i++) {
+    await keys("down");
+    lines.push(await browser.value("[note.placeOf(note.head).line, Math.round(getSelection().getRangeAt(0).getBoundingClientRect().top)]"));
+  }
+  expect(lines[0][0]).toBe(2);
+  expect(lines[1][0]).toBe(2);
+  expect(lines[1][1]).toBeGreaterThan(lines[0][1]);
+  while ((await browser.value("note.placeOf(note.head).line")) === 2) await keys("down");
+  expect(await withCursor()).toEndWith("| d^ | e |");
+});
+
+test("what is pasted, composed or styled stays in its cell", async () => {
+  await start(EMPTY);
+  await pressAt(middle((await cells())[0][1]));
+  await browser.compose(["に", "日本"]);
+  expect(await withCursor()).toBe("|     | 日本^ |\n| --- | ---- |\n|     |      |");
+  await browser.type("c");
+  await keys("tab");
+  await browser.compose(["´", "é"]);
+  expect(await withCursor()).toBe("|     | 日本c |\n| --- | ----- |\n| é^   |       |");
+  await keys("tab");
+  await browser.value('navigator.clipboard.writeText("a|b\\nc")');
+  await browser.key("cmd+v");
+  expect(await withCursor()).toBe("|     | 日本c  |\n| --- | ------ |\n| é   | a\\|b c^ |");
+  await keys("shift+left");
+  await browser.value('editor.format("bold")');
+  expect((await both())[0]).toContain("| a\\|b **c** |");
+  await keys("cmd+z", "cmd+z");
+  expect((await both())[0]).toBe("|     | 日本c |\n| --- | ----- |\n| é   |       |");
+  expect(browser.errors).toEqual([]);
+});
+
+test("the buttons of a table are seen only near it, and add and remove a row and a column", async () => {
+  await start("| a | b |\n| --- | --- |\n| c | d |\n\nend");
+  const isSeen = () => browser.value('document.querySelector(".rubric-tools:popover-open") !== null');
+  const press = async (says) => pressAt(await browser.value(`(() => { const { x, y, width, height } = document.querySelector('.rubric-tools [title="${says}"]').getBoundingClientRect(); return [x + width / 2, y + height / 2]; })()`));
+  const move = async (at) => browser.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: at[0], y: at[1] });
+  await move([500, 500]);
+  expect(await isSeen()).toBe(false);
+  const over = await cells();
+  await move(middle(over[1][0]));
+  expect(await isSeen()).toBe(true);
+  await press("Add a row below this one");
+  expect(await withCursor()).toBe("| a   | b   |\n| --- | --- |\n| c   | d   |\n| ^    |     |\n\nend");
+  await press("Remove this row");
+  expect(await withCursor()).toBe("| a   | b   |\n| --- | --- |\n| ^c   | d   |\n\nend");
+  await press("Add a column after this one");
+  expect(await withCursor()).toBe("| a   |     | b   |\n| --- | --- | --- |\n| c   | ^    | d   |\n\nend");
+  await browser.type("x");
+  expect(await isSeen()).toBe(false);
+  await move(middle((await cells())[1][2]));
+  await press("Remove this column");
+  expect(await withCursor()).toBe("| a   |     |\n| --- | --- |\n| c   | ^x   |\n\nend");
+  await keys("cmd+z", "cmd+z", "cmd+z");
+  expect((await both())[0]).toBe("| a   | b   |\n| --- | --- |\n| c   | d   |\n\nend");
+  await move([500, 500]);
+  expect(await isSeen()).toBe(false);
+  expect(browser.errors).toEqual([]);
+});
+
+test("a cell that a row lacks is written when it is pressed", async () => {
+  await start("| a | b |\n|---|---|\n| c |\n\nend");
+  await pressAt(middle((await cells())[1][1]));
+  expect(await withCursor()).toBe("| a   | b   |\n| --- | --- |\n| c   | ^    |\n\nend");
+  await browser.type("x");
+  await keys("cmd+z", "cmd+z");
+  expect((await both())[0]).toBe("| a | b |\n|---|---|\n| c |\n\nend");
+  await pressAt(middle((await cells())[1][0]));
+  expect(await withCursor()).toContain("\n| c^ |\n");
+  expect(browser.errors).toEqual([]);
+});
+
+test("down over a cell that is missing goes to the last one of the row", async () => {
+  await start("|a|b|c|\n|-|-|-|\n|d|e|\n|f|g|h|");
+  await browser.value("editor.select(5, 5)");
+  await browser.value(FRAME);
+  await keys("down");
+  expect(await withCursor()).toMatch(/^\|d\|\^?e\^?\|$/m);
+  expect(await withCursor()).toMatch(/\^/);
+  expect(browser.errors).toEqual([]);
+});
+
+test("a table that does not fit scrolls in its place, all its rows at once, and goes with the cursor", async () => {
+  const row = (word) => `|${` ${word} |`.repeat(12)}`;
+  await start([row("alongword"), row("---"), row("some"), row("other"), "", "end"].join("\n"));
+  const lefts = () => browser.value('[...document.querySelectorAll(".rubric-row")].map((one) => one.scrollLeft)');
+  const isIn = () => browser.value('(() => { const { width } = document.querySelector(".rubric-row").getBoundingClientRect(); const root = document.querySelector("#note"); return width <= root.clientWidth && root.scrollWidth <= root.clientWidth; })()');
+  expect(await isIn()).toBe(true);
+  expect(await browser.value('new Set([...document.querySelectorAll(".rubric-row")].map((one) => one.offsetHeight)).size')).toBeLessThanOrEqual(2);
+  expect(await browser.value('document.querySelector(".rubric-row").offsetHeight')).toBeLessThan(50);
+  expect(await lefts()).toEqual([0, 0, 0]);
+  await browser.value(`document.querySelectorAll(".rubric-row")[1].scrollLeft = 90, ${FRAME}`);
+  expect(await lefts()).toEqual([90, 90, 90]);
+  await browser.value(`editor.select(note.text.indexOf("some") + 4, note.text.indexOf("some") + 4)`);
+  await browser.value(FRAME);
+  await browser.type("x");
+  await browser.value(FRAME);
+  const [left, ...others] = await lefts();
+  expect(others).toEqual([left, left]);
+  for (let i = 0; i < 11; i++) await browser.key("Tab");
+  await browser.type("y");
+  await browser.value(FRAME);
+  expect((await lefts())[0]).toBeGreaterThan(200);
+  expect(new Set(await lefts()).size).toBe(1);
+  const sides = await browser.value('(() => { const row = document.querySelectorAll(".rubric-row")[1].getBoundingClientRect(); const { left, right } = getSelection().getRangeAt(0).getBoundingClientRect(); return [left - row.left, row.right - right]; })()');
+  expect(Math.min(...sides)).toBeGreaterThan(0);
+  expect(await isIn()).toBe(true);
+  expect(browser.errors).toEqual([]);
+});
+
+test("a table is seen as it is written while all the marks are", async () => {
+  await start("| a | b |\n|---|---|\n| c | |");
+  await browser.value("editor.marks = true");
+  expect(await seen()).toBe("| a | b |\n|---|---|\n| c | |");
+  await browser.value("editor.select(3, 3)");
+  await browser.type("|");
+  expect((await both())[0]).toBe("| a| | b |\n|---|---|\n| c | |");
+  await keys("cmd+z");
+  await browser.value("editor.marks = false");
+  expect((await cells()).map((row) => row.length)).toEqual([2, 2]);
+  expect(browser.errors).toEqual([]);
+});
+
+test("a table that is written by hand is one when its rule is", async () => {
+  await browser.type("| a | b |");
+  await keys("enter");
+  await browser.type("| --- | --- |");
+  expect(await withCursor()).toBe("| a | b |\n| --- | --- |^");
+  await keys("enter");
+  await browser.type("c");
+  expect(await withCursor()).toBe("| a   | b   |\n| --- | --- |\n| c^   |     |");
+  expect(browser.errors).toEqual([]);
 });
 
 const SIZES = await Bun.file(join(import.meta.dir, "previews/sizes.json")).json();
@@ -325,7 +571,64 @@ test("a link is completed with what a plugin answers", async () => {
   expect(await both()).toEqual(["a [[Three]] b", "a [[Three]] b"]);
   expect((await note()).at).toEqual([11, 11]);
   await browser.key("cmd+z");
-  expect((await note()).text).toBe("a [[tw o b");
+  expect((await note()).text).toBe("a [[tw o]] b");
+  expect(await browser.errors).toEqual([]);
+});
+
+test("an option that is chosen can ask its plugin to do something", async () => {
+  await startOptions("");
+  await browser.type("[[a");
+  await answer(1, [{ title: "Ann" }, { title: "Ana", post: "/links/make?of=ana" }]);
+  expect((await asked()).length).toBe(2);
+  await browser.key("down");
+  await browser.key("enter");
+  expect([(await note()).text, (await asked()).slice(2)]).toEqual(["[[Ana]]", ["POST /links/make?of=ana "]]);
+  await browser.value('asked[2].fail(new Error("no"))');
+  await browser.type(" [[b");
+  await answer(4, [{ title: "b", post: 7 }]);
+  expect([await options(), await browser.errors]).toEqual([[], []]);
+});
+
+test("a link closes itself, and its end is gone over and erased", async () => {
+  await startOptions("");
+  await browser.type("a [[");
+  expect(await note()).toEqual({ text: "a [[]]", at: [4, 4] });
+  await browser.key("backspace");
+  expect(await note()).toEqual({ text: "a ", at: [2, 2] });
+  await browser.type("[[b]] c");
+  expect(await both()).toEqual(["a [[b]] c", "a [[b]] c"]);
+  await browser.key("cmd+a");
+  await browser.type("`x` [[");
+  await browser.key("cmd+z");
+  expect((await note()).text).toBe("`x`");
+  await startOptions("```\n");
+  await browser.key("cmd+down");
+  await browser.type("[[a");
+  expect((await note()).text).toBe("```\n[[a");
+  expect(await asked()).toEqual([]);
+  expect(await browser.errors).toEqual([]);
+});
+
+test("a line of help is below the list, and an answer can only say something", async () => {
+  await startOptions("");
+  await browser.type("[[a");
+  await answer(1, { options: [{ title: "Ann", text: "People" }, { title: "Ana" }], help: "# for a part" });
+  expect(await options()).toEqual(["> Ann, People", "Ana"]);
+  const help = () => browser.value('document.querySelector(".rubric-options:popover-open > p")?.textContent ?? ""');
+  expect(await help()).toBe("# for a part");
+  await browser.key("up");
+  expect(await options()).toEqual(["Ann, People", "> Ana"]);
+  await browser.type("|b");
+  await answer(3, { title: "Text shown", text: "Ann" });
+  expect([await options(), await help()]).toEqual([["Text shown, Ann"], ""]);
+  await browser.key("enter");
+  expect([await options(), await note()]).toEqual([[], { text: "[[a|b]]", at: [7, 7] }]);
+  await browser.key("left");
+  await browser.key("left");
+  await browser.type("c");
+  await answer(4, { title: "Text shown" });
+  await browser.key("escape");
+  expect([await options(), (await note()).text]).toEqual([[], "[[a|bc]]"]);
   expect(await browser.errors).toEqual([]);
 });
 
@@ -348,7 +651,7 @@ test("a list that is not there leaves the keys to the note", async () => {
   await startOptions("");
   await browser.type("[[a");
   await browser.key("enter");
-  expect((await note()).text).toBe("[[a\n");
+  expect((await note()).text).toBe("[[a\n]]");
   await answer(1, [{ title: "late" }]);
   expect(await options()).toEqual([]);
   await browser.type("[[b");
@@ -358,7 +661,7 @@ test("a list that is not there leaves the keys to the note", async () => {
   await browser.type("c");
   expect(await asked()).toHaveLength(4);
   await browser.key("enter");
-  expect((await note()).text).toBe("[[a\n[[bc\n");
+  expect((await note()).text).toBe("[[a\n[[bc\n]]");
   // To go by a question does not start it.
   await browser.key("up");
   await browser.value(FRAME);
@@ -389,7 +692,7 @@ test("an answer that is late, wrong or never comes changes nothing", async () =>
   await browser.type("f");
   await answer((await asked()).length - 1, [{ title: "x]]y" }]);
   await browser.key("enter");
-  expect((await note()).text).toBe(`[[ab${"c".repeat(wrong.length)}def`);
+  expect((await note()).text).toBe(`[[ab${"c".repeat(wrong.length)}def]]`);
   expect(await browser.errors).toEqual([]);
 });
 
@@ -416,7 +719,7 @@ test("a list goes away when something is composed or another question starts", a
   await browser.type("bc");
   expect(await options()).toEqual([]);
   await browser.key("enter");
-  expect(await both()).toEqual(["[[abc\n", "[[abc\n"]);
+  expect(await both()).toEqual(["[[abc\n]]", "[[abc\n]]"]);
   await startOptions("");
   await browser.type("[[");
   await answer(0, [{ title: "a" }]);
@@ -425,7 +728,7 @@ test("a list goes away when something is composed or another question starts", a
   await browser.value('document.querySelector(".rubric-options > div").click()');
   await browser.cdp("Input.insertText", { text: "你" });
   await browser.value(FRAME);
-  expect(await both()).toEqual(["[[你", "[[你"]);
+  expect(await both()).toEqual(["[[你]]", "[[你]]"]);
   expect(await browser.errors).toEqual([]);
 });
 
@@ -611,10 +914,10 @@ test("a file that is dropped is written where it falls, and never opens", async 
   expect(await note()).toEqual({ text: "one two", at: [7, 7] });
 });
 
-const CARDS = { name: "cards", address: "/cards", card: [{ starts: "[[", route: "GET /note?of=" }, { starts: "https://", route: "GET /page?of=" }] };
+const CARDS = { name: "cards", address: "/cards", card: [{ starts: "[[", route: "GET /note?of=" }, { starts: "![[", route: "GET /note?of=" }, { starts: "https://", route: "GET /page?of=" }] };
 /** A note where each card waits in `asked` until the test answers it. */
 const startCards = async (text) => {
-  await browser.value(`(window.limit = 5000, window.asked = [], start(${JSON.stringify(text)}, { picture: (address) => address.endsWith("no") ? null : "/tests/previews/" + address, request: (method, path) => new Promise((answer, fail) => asked.push({ said: [method, path], answer, fail })) }).then(() => { document.activeElement.blur(); editor.addPlugin(${JSON.stringify(CARDS)}); }))`);
+  await browser.value(`(window.limit = 5000, window.asked = [], start(${JSON.stringify(text)}, { picture: (address) => address.endsWith("no") ? null : "/tests/previews/" + address, drawn: (path) => Object.assign(document.createElement("section"), { innerHTML: path + "<button>open</button><p style='height: 300px'>", onclick: () => links.push("own") }), request: (method, path) => new Promise((answer, fail) => asked.push({ said: [method, path], answer, fail })) }).then(() => { document.activeElement.blur(); editor.addPlugin(${JSON.stringify(CARDS)}); }))`);
   await browser.value(FRAME);
 };
 /** Each card that is seen: its words, and what else it has. */
@@ -622,7 +925,7 @@ const cards = () => browser.value('[...document.querySelectorAll(".rubric-card")
 const tops = () => browser.value('[...document.querySelectorAll("#note > div > div")].map((line) => line.getBoundingClientRect().top)');
 
 test("a link that is alone in its line has a card below it", async () => {
-  await startCards("[[a b]]\nand [[c]]\n  https://x.org/é  \n[[none]]\n[[bad]]\n![p](1-1.png)\n[x](https://y.org)\nend");
+  await startCards("[[a b]]\nand [[c]]\n  <https://x.org/é>  \n[[none]]\n[[bad]]\n![p](1-1.png)\n[x](https://y.org)\nend");
   expect(await asked()).toEqual(["GET /cards/note?of=a%20b", "GET /cards/page?of=https%3A%2F%2Fx.org%2F%C3%A9", "GET /cards/note?of=none", "GET /cards/note?of=bad", "GET /cards/page?of=https%3A%2F%2Fy.org"]);
   expect(await cards()).toEqual(["a b", "https://x.org/é", "none", "bad", "https://y.org"]);
   const before = await tops();
@@ -642,6 +945,69 @@ test("a link that is alone in its line has a card below it", async () => {
   expect((await cards()).length).toBe(4);
   expect((await asked()).length).toBe(5);
   expect(await browser.errors).toEqual([]);
+});
+
+test("a picture that the program has not is the card or the picture that a plugin says", async () => {
+  const text = "![a page](https://x.org/no)\na ![](https://x.org/2/no) b\n![gone](https://x.org/3/no)\n[a link](https://y.org) https://z.org\nend";
+  await startCards(text);
+  expect(await asked()).toEqual(["", "2%2F", "3%2F"].map((name) => `GET /cards/page?of=https%3A%2F%2Fx.org%2F${name}no`));
+  expect(await cards()).toEqual(["a page", "https://x.org/2/no", "gone"]);
+  expect(await seen()).toBe("\na  b\n\na link https://z.org\nend");
+  const before = await tops();
+  await answer(0, { title: "A page", text: "said" });
+  expect(await tops()).toEqual(before);
+  await answer(1, { title: "A photo", picture: "16-9.png", isPicture: true, width: 320, height: 180 });
+  await answer(2, null);
+  await browser.value(ARRIVED);
+  await browser.value(FRAME);
+  expect(await cards()).toEqual(["A page, said"]);
+  expect(await boxes()).toEqual([[320, 180]]);
+  expect(await seen()).toBe("\na  b\ngone\na link https://z.org\nend");
+  const [x, y] = await browser.value('(() => { const { x, y } = document.querySelector(".rubric-card").getBoundingClientRect(); return [x + 20, y + 20]; })()');
+  for (const type of ["mousePressed", "mouseReleased"]) await browser.cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+  expect(await browser.value("links")).toEqual(["https://x.org/no"]);
+  // Where the cursor is, it is seen as it is written, and its card stays.
+  await browser.value('document.querySelector("#note").focus()');
+  await browser.key("cmd+up");
+  await browser.value(FRAME);
+  expect(await seen()).toBe("![a page](https://x.org/no)\na  b\ngone\na link https://z.org\nend");
+  expect(await cards()).toEqual(["A page, said"]);
+  expect(await both()).toEqual([text, text]);
+  expect(await browser.errors).toEqual([]);
+});
+
+test("a note that is shown inside of another one is drawn by the program, as high as it is", async () => {
+  const text = "a ![[b#no]] d\nend";
+  await startCards(text);
+  await answer(0, { title: "B", isDrawn: true });
+  await browser.value(FRAME);
+  expect(await asked()).toEqual(["GET /cards/note?of=b%23no"]);
+  expect(await seen()).toBe("a  d\nend");
+  expect(await browser.value('(({ shadowRoot, offsetHeight }) => [shadowRoot.querySelector("section").textContent, offsetHeight > 300])(document.querySelector(".rubric-card"))')).toEqual(["/cards/note?of=b%23noopen", true]);
+  const [x, y] = await browser.value('(({ x, y }) => [x + 5, y + 5])(document.querySelector(".rubric-card").shadowRoot.querySelector("button").getBoundingClientRect())');
+  for (const type of ["mousePressed", "mouseReleased"]) await browser.cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+  expect(await browser.value("links")).toEqual(["own"]);
+  await browser.value('document.querySelector("#note").focus()');
+  await browser.key("cmd+up");
+  await browser.key("right");
+  await browser.key("right");
+  await browser.value(FRAME);
+  expect(await seen()).toBe(text);
+  await browser.key("down");
+  await browser.key("x");
+  expect((await both())[0]).toMatch(/^a !\[\[b#no\]\] d\n.*x/);
+  await browser.value('document.querySelector(".rubric-card").shadowRoot.querySelector("p").style.height = "3000px"');
+  for (const [key, line] of [["up", 0], ["down", 1]]) {
+    await browser.key(key);
+    await browser.value(FRAME);
+    expect(await browser.value("editor.note.placeOf(editor.note.head).line")).toBe(line);
+  }
+  expect(await browser.errors).toEqual([]);
+});
+
+test("what the program has not gets no card in a table", async () => {
+  await startCards("| a |\n|---|\n| ![[b no]] |\nend");
+  expect([await asked(), await cards()]).toEqual([[], []]);
 });
 
 test("a card of a link after blanks opens it", async () => {
@@ -670,7 +1036,7 @@ test("a card stays while the cursor is in its link, and an address is not asked 
   await browser.key("up");
   expect((await note()).at).toEqual([5, 5]);
   await browser.key("cmd+down");
-  await browser.type("\nhttps://x.org/ab");
+  await browser.type("\n<https://x.org/ab>");
   expect((await asked()).length).toBe(1);
   await browser.key("up");
   await browser.value(FRAME);
@@ -690,7 +1056,7 @@ test("a card stays while the cursor is in its link, and an address is not asked 
 
 test("a link among other words has its card while the mouse rests on it", async () => {
   const wait = (time) => browser.value(`new Promise((done) => setTimeout(done, ${time}))`);
-  await startCards("see [[a]] and [[none]] or https://x.org/v, with words");
+  await startCards("see [[a]] and [[none]] or <https://x.org/v>, with words");
   expect(await asked()).toEqual([]);
   const move = async (words) => {
     const [x, y] = await browser.value(`(() => { for (const part of document.querySelector("#note > div > div").childNodes) if (part.textContent === "${words}") { const place = document.createRange(); place.selectNodeContents(part); const { x, y, width, height } = place.getBoundingClientRect(); return [x + Math.min(width / 2, 20), y + height / 2]; } })()`);
@@ -893,7 +1259,7 @@ test("the rows of a table that start with no pipe have the same columns", async 
 });
 
 test("a link is told when it is pressed", async () => {
-  const text = "x\none [two](https://a.b) three\n[[a page|four]]\nwww.a.b";
+  const text = "x\none [two](https://a.b) three\n[[a page|four]]\n<www:a.b>";
   await start(text);
   const links = () => browser.value("links");
   const press = async ([x, y], modifiers) => {
@@ -907,7 +1273,7 @@ test("a link is told when it is pressed", async () => {
   await press(await at("two"));
   await press(await at("four"));
   await press(await at("www"));
-  expect(await links()).toEqual(["https://a.b", "a page", "www.a.b"]);
+  expect(await links()).toEqual(["https://a.b", "a page", "www:a.b"]);
   expect((await note()).at).toEqual([0, 0]);
   await browser.value('document.querySelector("#note").blur()');
   await press(await at("four"));
@@ -928,6 +1294,35 @@ test("a link is told when it is pressed", async () => {
   await press(await at("four"));
   expect(await links()).toHaveLength(5);
   expect(await both()).toEqual([text, text]);
+});
+
+test("a link has the pointer only where a press opens it", async () => {
+  await start("x\nand [a link](https://a.b) here");
+  const over = async (modifiers = 0) => {
+    const [x, y] = await place("link", 1);
+    await browser.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, modifiers });
+    return browser.value('getComputedStyle(document.querySelector("#note .rubric-link:not(.rubric-hidden)")).cursor');
+  };
+  expect(await over()).toBe("pointer");
+  await browser.value("editor.select(8, 8)");
+  await browser.value(FRAME);
+  expect(await over()).not.toBe("pointer");
+  expect(await over(4)).toBe("pointer");
+  await browser.value("editor.select(0, 0)");
+  expect(await over()).toBe("pointer");
+  await browser.value("editor.marks = true");
+  await browser.value(FRAME);
+  expect(await over()).not.toBe("pointer");
+});
+
+test("a link that leads to nothing is quieter, and says why under the mouse", async () => {
+  await start("x\n[[a page|four]] and [five](https://a.b) and **[[ñoño]]**");
+  const missing = () => browser.value('[...document.querySelectorAll(".rubric-missing:not(.rubric-hidden)")].map(({ textContent, title }) => [textContent, title])');
+  expect(await missing()).toEqual([]);
+  await browser.value('editor.missing = new Map([["a page", "Not there"], ["ñoño", "Neither"]])');
+  expect(await missing()).toEqual([["four", "Not there"], ["ñoño", "Neither"]]);
+  await browser.value("editor.missing = new Map()");
+  expect(await missing()).toEqual([]);
 });
 
 test("nothing is marked as near when the note does not have the keys", async () => {
@@ -1022,4 +1417,55 @@ test("what is left drawn after random keys is the same as in a new page", async 
     })`);
     expect({ steps, drawn: old }).toEqual({ steps, drawn: fresh });
   }
+});
+
+test("the program reads what is being composed, selects, and adds a line", async () => {
+  await start("one\n- two");
+  await browser.value("editor.select(8, 9)"); // the last letter
+  expect(await browser.value("editor.written")).toEqual({ text: "one\n- two", from: 8, to: 9 });
+  await browser.value("editor.select(9, 9)");
+  await browser.cdp("Input.imeSetComposition", { text: "ni", selectionStart: 2, selectionEnd: 2 });
+  expect(await browser.value("editor.written")).toEqual({ text: "one\n- twoni", from: 11, to: 11 });
+  expect(await browser.value("note.text")).toBe("one\n- two");
+  await browser.value("editor.enter()"); // what is composed is written first
+  expect(await browser.value("note.text")).toBe("one\n- twoni\n- ");
+  expect(await both()).toEqual(["one\n- twoni\n- ", "one\n- twoni\n- "]);
+  expect(browser.errors).toEqual([]);
+});
+
+test("a style is given to what is selected, says that it is on, and is undone at once", async () => {
+  await start("one two\n");
+  await browser.value('editor.select(4, 7)');
+  await browser.value('editor.format("bold"); editor.format("italic")');
+  expect(await both()).toEqual(["one ***two***\n", "one ***two***\n"]);
+  expect(await browser.value("[editor.now, getSelection().toString()]")).toEqual([["bold", "italic"], "two"]);
+  await browser.value('editor.format("bullet")');
+  await browser.key("cmd+z");
+  await browser.key("cmd+z");
+  expect(await note()).toEqual({ text: "one **two**\n", at: [6, 9] });
+  await browser.value('editor.format("table"); editor.format("nothing")');
+  expect(await browser.value("editor.now")).toEqual(["table"]);
+  expect(browser.errors).toEqual([]);
+});
+
+test("a style without a selection is for what is written next, also if it is composed", async () => {
+  for (const write of [() => browser.type("ab"), () => browser.compose(["に", "日本"])]) {
+    await start("a ");
+    await browser.value('editor.select(2, 2)');
+    await browser.value('editor.format("strike")');
+    expect(await browser.value("editor.now")).toEqual(["strike"]);
+    await write();
+    await browser.value('editor.format("strike")');
+    await browser.type("c");
+    expect((await both())[0]).toMatch(/^a ~~(ab|日本)~~c$/);
+  }
+  expect(browser.errors).toEqual([]);
+});
+
+test("the program can take a key before the note", async () => {
+  await start("one");
+  await browser.value('document.addEventListener("keydown", (event) => event.preventDefault(), { capture: true, once: true })');
+  await browser.key("Backspace");
+  expect(await browser.value("note.text")).toBe("one");
+  expect(browser.errors).toEqual([]);
 });

@@ -1,0 +1,146 @@
+namespace markdown
+
+/// Does `what` with what is between two "^" selected, or with the cursor at the only one, and says it in the same way.
+priv fn after(text: str, what: str) -> str {
+    let n = opened(text)
+    let done = format(mut n, what)
+    if done is .Some(change) { n.follow(change, finder()) } else { return "nothing" }
+    shown(n)
+}
+
+priv fn opened(text: str) -> rubric.Note {
+    let parts = text.split("^")
+    let n = rubric.Note.new(rubric.clean(text.replace("^", "")) ?? std.bytes.Bytes.new(), finder())
+    let from = parts[0].len()
+    let _ = n.select(from, if parts.len() > 2 { from + parts[1].len() } else { from })
+    n
+}
+
+priv fn shown(n: rubric.Note) -> str {
+    let out = n.text.to_str_range(0, n.start()) ?? ""
+    out.push("^")
+    if n.anchor != n.head {
+        out.push(n.text.to_str_range(n.start(), n.end()) ?? "")
+        out.push("^")
+    }
+    out.push(n.text.to_str_range(n.end(), n.text.len()) ?? "")
+    out
+}
+
+priv fn not_as_expected(cases: [(str, str, str)]) -> str {
+    let out = ""
+    for (text, what, expected) in cases {
+        let now = after(text, what)
+        if now != expected { out.push("\n--- $what of\n$text\n--- is\n$now\n--- and not\n$expected\n") }
+    }
+    out
+}
+
+test "a style is given to the words and taken from them" {
+    assert not_as_expected([
+        ("a ^word^ b", "bold", "a **^word^** b"),
+        ("a **^word^** b", "bold", "a ^word^ b"),
+        ("a ^**word**^ b", "bold", "a ^word^ b"),
+        ("a^ word ^b", "italic", "a *^word^* b"),
+        ("^one **two**^ x", "bold", "**^one two^** x"),
+        ("**one ^two^ three**", "bold", "**one** ^two^ **three**"),
+        ("**one ^two three^**", "bold", "**one** ^two three^"),
+        ("**one** ^two^", "bold", "**one** **^two^**"),
+        ("a ^word^ b", "strike", "a ~~^word^~~ b"),
+        ("a ^word^ b", "code", "a `^word^` b"),
+        ("a `^word^` b", "code", "a ^word^ b"),
+        ("ñandú ^día^", "bold", "ñandú **^día^**"),
+    ]) == ""
+}
+
+test "the pairs of marks are one inside the other" {
+    assert not_as_expected([
+        ("**^word^**", "italic", "***^word^***"),
+        ("***^word^***", "bold", "*^word^*"),
+        ("*one ^two* three^", "bold", "*one **^two*** **three^**"),
+        ("**one ^two^ three**", "italic", "**one *^two^* three**"),
+        ("see ^`code`^ x", "bold", "see **^`code`^** x"),
+        ("see ^one [two^ three](x) y", "bold", "see **^one [two^ three](x)** y"),
+        ("[one ^two^](x)", "bold", "[one **^two^**](x)"),
+    ]) == ""
+}
+
+test "each line has its own marks" {
+    assert not_as_expected([
+        ("- ^one\n- two^", "bold", "- **^one**\n- **two^**"),
+        ("- **^one**\n- **two^**", "bold", "- ^one\n- two^"),
+        ("# ^one\n\ntwo^ three", "italic", "# *^one*\n\n*two^* three"),
+        ("```\n^one^\n```", "bold", "nothing"),
+        ("| ^a^ | b |\n|---|---|", "bold", "| **^a^** | b |\n|---|---|"),
+        ("| ^a | b^ |\n|---|---|", "bold", "nothing"),
+    ]) == ""
+}
+
+test "without a selection it is for the word, for all that has it, or for what comes" {
+    assert not_as_expected([
+        ("a wo^rd b", "bold", "a **wo^rd** b"),
+        ("a **wo^rd** b", "bold", "a wo^rd b"),
+        ("a **word^** b", "bold", "a **word**^ b"),
+        ("a **one ^ two** b", "bold", "a one ^ two b"),
+    ]) == ""
+    let n = opened("a ^")
+    let _ = format(mut n, "bold")
+    let _ = format(mut n, "italic")
+    assert styles_at(n) == BOLD | ITALIC
+    let .Some(change) = insert(mut n, rubric.clean("b") ?? std.bytes.Bytes.new()) else { return }
+    n.follow(change, finder())
+    assert shown(n) == "a ***b^***"
+}
+
+test "a line is a heading, an item or a quote" {
+    assert not_as_expected([
+        ("o^ne", "heading-1", "# o^ne"),
+        ("# o^ne", "heading-2", "## o^ne"),
+        ("## o^ne", "heading-2", "o^ne"),
+        ("## o^ne", "text", "o^ne"),
+        ("- o^ne", "heading-1", "# o^ne"),
+        ("^", "bullet", "- ^"),
+        ("^one\ntwo^", "bullet", "- ^one\n- two^"),
+        ("- ^one\n- two^", "number", "1. ^one\n2. two^"),
+        ("1. ^one\n\n2. two^", "task", "- [ ] ^one\n\n- [ ] two^"),
+        ("- [x] ^one^", "task", "^one^"),
+        ("  - o^ne", "bullet", "  o^ne"),
+        ("^one\n\ntwo^", "quote", "> ^one\n> \n> two^"),
+        ("> ^one\n> two^", "quote", "^one\ntwo^"),
+        ("^one\n^two", "bullet", "- ^one^\ntwo"),
+    ]) == ""
+}
+
+test "links and pictures" {
+    assert not_as_expected([
+        ("a ^word^ b", "link", "a [word](^) b"),
+        ("a ^ b", "link", "a [^]() b"),
+        ("^https://a.example/b^", "link", "[^](https://a.example/b)"),
+        ("^https://a.example/b^", "picture", "![](https://a.example/b)^"),
+        ("see https://a.ex^ample/b", "picture", "see ![](https://a.example/b)^"),
+        ("a [wo^rd](x) b", "link", "a word^ b"),
+        ("a [wo^rd](x) b", "picture", "a ![word](x)^ b"),
+        ("a ![wo^rd](x) b", "picture", "a [word](x)^ b"),
+        ("^one\ntwo^", "link", "nothing"),
+    ]) == ""
+}
+
+test "blocks" {
+    assert not_as_expected([
+        ("^", "fence", "```\n^\n```\n"),
+        ("^one\ntwo^\n", "fence", "```\n^one\ntwo^\n```\n"),
+        ("a\n```\none\nt^wo\n```\nb", "fence", "a\none\nt^wo\nb"),
+        ("```^\n```\nb", "fence", "^\nb"),
+        ("```\no^ne", "fence", "o^ne"),
+        ("o^ne", "rule", "one\n\n---\n^"),
+        ("one\n^\ntwo", "rule", "one\n\n---\n^\ntwo"),
+        ("^", "table", "| ^    |     |\n| --- | --- |\n|     |     |\n"),
+        ("| ^a |\n|---|", "bullet", "nothing"),
+    ]) == ""
+}
+
+test "what is on" {
+    for (text, expected) in [("a **^one^** b", BOLD), ("a **^one** b^", 0), ("**on^e**", BOLD), ("## ***^one^***", HEADING * 2 | BOLD | ITALIC), ("- ^one\n- two^", BULLET), ("> 1. o^ne", QUOTE | NUMBER), ("- [ ] o^ne", TASK), ("[o^ne](x)", LINK), ("![o^ne](x)", PICTURE), ("```\no^ne", FENCE)] {
+        assert "$text ${styles_at(opened(text))}" == "$text $expected"
+    }
+}

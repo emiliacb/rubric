@@ -1,9 +1,10 @@
 //! The card of a link that is among other words, seen while the mouse rests on the link.
+use std::ops::Range;
 use std::time::Duration;
 
 use rune::{Align, Cx, El, PointerEvent, Side, SpringPair, Transition, Tx, Vec2};
 
-use crate::cards;
+use crate::cards::{self, Below};
 use crate::field::{Field, HasField, link_under};
 use crate::style::movement;
 
@@ -14,6 +15,8 @@ const KEY: &str = "rubric-peek";
 
 #[derive(Default)]
 pub struct Peek {
+    /// Where the link under the mouse is, also if it has no card.
+    pub(crate) over: Option<Range<usize>>,
     under: Option<Under>,
     is_open: bool,
 }
@@ -35,24 +38,35 @@ impl Peek {
 
 pub(crate) fn moved<S: HasField>(state: &mut S, event: PointerEvent, tx: &mut Tx) {
     let field = state.field_mut();
-    tx.live_only();
-    if field.cards.plugins.is_empty() || event.pressing || event.touch() {
+    if !field.tools.moved([event.window_x, event.window_y]) {
+        tx.live_only();
+    }
+    if event.pressing || event.touch() {
         return;
     }
     let x = event.window_x;
     link_under(field, [x, event.window_y], tx, move |state: &mut S, found, tx| {
         let field = state.field_mut();
-        let from = found.as_ref().map(|(link, _)| link.range.start);
-        if from == field.peek.under.as_ref().map(|under| under.from) {
+        let over = found.as_ref().map(|(link, _)| link.range.clone());
+        if over == field.peek.over {
             return tx.live_only();
         }
         field.peek.close();
+        field.peek.over = over;
         field.peek.under = found.and_then(|(link, [_, top, _, height])| {
             let line = field.note.place_of(link.range.start).0;
-            let path = field.card_path(link.range.start, false).filter(|_| !field.shows_marks && field.card_below(line).is_none())?;
+            let path = field.card_path(link.range.start, false).filter(|_| !field.shows_marks && field.cards_below(line).is_empty())?;
             Some(Under { from: link.range.start, path, words: link.target, place: [x, top, 0.0, height] })
         });
     });
+}
+
+/// The mouse left the field. A card that is open has its own time to close.
+pub(crate) fn left<S: HasField>(state: &mut S, is_over: bool, _: &mut Tx) {
+    let peek = &mut state.field_mut().peek;
+    if !is_over && !peek.is_open {
+        peek.close();
+    }
 }
 
 /// What tells that the mouse rests on a link. It lies over the text, and takes nothing from it.
@@ -78,7 +92,7 @@ pub(crate) fn draw<S: HasField>(field: &Field, cx: &mut Cx<S>) -> Option<El> {
     let under = field.peek.under.as_ref().filter(|under| field.peek.is_open && field.cards.is_ready(&under.path))?;
     let colors = if cx.system_dark() { theme.dark } else { theme.light };
     let time = SpringPair::new(movement(theme.time_peek), movement(theme.time_peek * 0.75));
-    let card = cards::draw::<S>(field, under.path.clone(), under.words.clone(), &colors, true);
+    let card = cards::draw::<S>(field, Below { path: under.path.clone(), words: under.words.clone(), target: under.words.clone() }, &colors, true);
     let place = rune::el().key(KEY).w(theme.card_width).max_w_full().transition(Transition::scale_anchor(0.97, Vec2::new(0.0, 0.0)).springs(time));
     let place = place.on_hover_change(|state: &mut S, is_inside, _| {
         if !is_inside {
