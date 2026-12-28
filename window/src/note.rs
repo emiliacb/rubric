@@ -13,6 +13,8 @@ unsafe extern "C" {
     fn rubric_erase(note: u64, unit: u32, forward: bool, out: *mut u32, places: usize) -> u32;
     fn rubric_undo(note: u64, out: *mut u32, places: usize) -> u32;
     fn rubric_redo(note: u64, out: *mut u32, places: usize) -> u32;
+    fn rubric_steps(note: u64) -> u32;
+    fn rubric_fold(note: u64) -> u32;
     fn rubric_look(note: u64, first: u32, count: u32, from: u32, to: u32, out: *mut u32, room: usize) -> u32;
     fn rubric_enter(note: u64, out: *mut u32, places: usize) -> u32;
     fn rubric_link(note: u64, at: u32, out: *mut u32, places: usize) -> u32;
@@ -219,6 +221,13 @@ impl Note {
         self.act(|core, out| unsafe { rubric_enter(core, out, 5) });
     }
 
+    /// Writes only what is another one in the text that starts at a byte, where `old` is and `new` will be, with "\n" between their lines.
+    pub(crate) fn write_over(&mut self, at: usize, old: &str, new: &str) {
+        let from = old.char_indices().zip(new.chars()).find(|((_, one), other)| one != other).map_or(old.len().min(new.len()), |((at, _), _)| at);
+        let same: usize = old[from..].chars().rev().zip(new[from..].chars().rev()).take_while(|(one, other)| one == other).map(|(one, _)| one.len_utf8()).sum();
+        self.replace(at + from, at + old.len() - same, &new[from..new.len() - same]);
+    }
+
     pub fn replace(&mut self, from: usize, to: usize, text: &str) {
         self.act(|core, out| unsafe { rubric_replace(core, from as u32, to as u32, text.as_ptr(), text.len(), out, 5) });
     }
@@ -266,6 +275,16 @@ impl Note {
 
     pub fn erase(&mut self, unit: Unit, forward: bool) {
         self.act(|core, out| unsafe { rubric_erase(core, unit as u32, forward, out, 5) });
+    }
+
+    /// How many times an edit was added to what can be undone.
+    pub(crate) fn steps(&self) -> u32 {
+        unsafe { rubric_steps(self.core) }
+    }
+
+    /// Makes one of the last two edits.
+    pub(crate) fn fold(&mut self) {
+        unsafe { rubric_fold(self.core) };
     }
 
     pub fn undo(&mut self) {

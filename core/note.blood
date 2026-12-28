@@ -20,6 +20,8 @@ pub struct Note {
     priv waiting: Vec<Waiting>
     /// How many places waited.
     priv asked: u32
+    /// How many times an edit was added to what can be undone.
+    pub steps: u32
     /// The first line of the last change.
     priv changed: Place
 }
@@ -83,7 +85,7 @@ priv fn with_breaks_of(n: Note, at: u64, added: std.bytes.Bytes) -> std.bytes.By
 
 pub fn Note.new(move text: std.bytes.Bytes, finder: Finder) -> Note {
     let added = text.len()
-    let n = Note { text: move text, anchor: 0, head: 0, pending: 0, past: [], future: [], kind: .Other, lines: [Line { size: 0, state: 0 }], waiting: [], asked: 0, changed: Place { line: 0, start: 0 } }
+    let n = Note { text: move text, anchor: 0, head: 0, pending: 0, past: [], future: [], kind: .Other, lines: [Line { size: 0, state: 0 }], waiting: [], asked: 0, steps: 0, changed: Place { line: 0, start: 0 } }
     n.follow(Change { at: 0, removed: 0, added }, finder)
     n
 }
@@ -139,6 +141,7 @@ pub fn Note.replace(mut n: Note, from: u64, to: u64, added: std.bytes.Bytes, kin
     } else {
         if n.past.len() == UNDO_LIMIT { let _ = n.past.try_remove(0) }
         n.past.push(Edit { at: from, removed: move removed, added: copy_of(written.view_of()), anchor: n.anchor, head: n.head })
+        n.steps += 1
     }
     n.future.clear()
     n.pending = 0
@@ -216,6 +219,24 @@ pub fn Note.erase(mut n: Note, unit: Unit, forward: bool) -> Option<Change> {
     if other == n.head { other = n.step(n.head, .Letter, forward) }
     let (from, to) = if other < n.head { (other, n.head) } else { (n.head, other) }
     n.replace(from, to, std.bytes.Bytes.new(), if forward { Kind.Other } else { Kind.Erased })
+}
+
+/// Makes one of the last two edits, so that one undo takes both, or answers that there are not two.
+pub fn Note.fold(mut n: Note) -> bool {
+    if n.past.len() < 2 { return false }
+    let .Some(last) = n.past.try_pop() else { return false }
+    let .Some(first) = n.past.try_pop() else { return false }
+    let old = copy_of(n.text.view_of())
+    put(mut old, last.at, last.added.len(), last.removed.view_of())
+    let from = std.num.min(first.at, last.at)
+    // Where the two end, in the text that was between them.
+    let to = std.num.max(first.at + first.added.len(), last.at + last.removed.len())
+    let added = copy_of(n.text.view_range(from, to + last.added.len() - last.removed.len()))
+    put(mut old, first.at, first.added.len(), first.removed.view_of())
+    let removed = copy_of(old.view_range(from, to + first.removed.len() - first.added.len()))
+    n.past.push(Edit { at: from, removed: move removed, added: move added, anchor: first.anchor, head: first.head })
+    n.kind = .Other
+    true
 }
 
 pub fn Note.undo(mut n: Note) -> Change {
